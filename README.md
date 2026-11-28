@@ -7,7 +7,7 @@ Live: https://golden-hour-ride.space.fast/ · Leckhampton loop: https://golden-h
 ## What's in it
 
 - The Four Seasons: a 5.2 km country lane through an avenue of trees, past a lake, a wheat field, a flower meadow, a field of rape and a lone tree on a hill. Each lap moves on one season: the leaves turn and fall, snow settles, blossom comes, then summer. The weather follows the year (a spring shower, autumn mist, the first snow), and so does the sound. Choose it under the course button; the season buttons in Settings choose where in the year the ride begins. It keeps its own lap times, ghost and ride log.
-- Two more courses: an invented mountain valley, and a real 11.9 km Leckhampton loop built from Environment Agency lidar, dressed as the 19th-century hill (sheep, hay stooks, quarry smoke).
+- Three more courses: an invented mountain valley, a real 11.9 km Leckhampton loop built from Environment Agency lidar, dressed as the 19th-century hill (sheep, hay stooks, quarry smoke), and the Gotthard Pass: the Tremola's hairpins from just above Airolo to the top of the pass, 12.4 km and 917 m up, built from swisstopo's 2 m terrain model, with the lakes at the top, scree, old snow on the peaks and pines low down. It takes about an hour at 220 W. You ride on the right, and the pass is ridden one way: over the top, the lap ends and the ride begins again at the foot.
 - Four looks: Golden, Overcast, Rain and Mist. Buttons at the top, keys 1–4, or by voice.
 - Skip forward and back 250 m with the arrow keys.
 - Hide everything on screen for a clean view: the Hide info button, the H key, or say "hide". Press H, click, or say "show" to bring it back.
@@ -33,19 +33,19 @@ Then open http://localhost:8791/.
 
 - `index.html` – the whole ride.
 - `assets/` – textures, course data, and the sounds in `assets/sound/`. `textures.js` is an embedded copy of the textures, used only when the page is opened straight from disk.
-- `tools/` – scripts that build the Leckhampton course data.
+- `tools/` – scripts that build the Leckhampton and Gotthard course data (`build_gotthard.py` runs with Python 3.10 or later and caches its downloads in `tools/.cache/`).
 - `remote/` – the phone gear shifter: the phone page, the laptop script and a small relay on Spacefast's Zero runtime. See `remote/README.md`.
 - `deploy.sh` – builds the published site from the ride plus `remote/`, and publishes it to Spacefast.
 
 ## Credits
 
 - Textures: Poly Haven (CC0).
-- Terrain: Environment Agency LiDAR Composite DTM, Open Government Licence v3.0.
-- Roads, woodland and field boundaries: © OpenStreetMap contributors, ODbL.
+- Terrain: Environment Agency LiDAR Composite DTM, Open Government Licence v3.0. Gotthard Pass: swisstopo swissALTI3D, free geodata of the Swiss Confederation.
+- Roads, woodland, field boundaries, scree and lakes: © OpenStreetMap contributors, ODbL.
 - 3D engine: Three.js (MIT), loaded from jsDelivr.
 
 ## Licence
 
 The code is released under the MIT licence: see `LICENSE`. Use it, change it, build your own ride.
 
-The MIT licence covers the code only. The course data in `assets/leckhampton.js` and `assets/leckhampton_osm.js` is derived from the sources credited above and stays under their terms: the Open Government Licence v3.0 for the terrain and the ODbL for the OpenStreetMap data. If you share or adapt that data, keep those credits.
+The MIT licence covers the code only. The course data in `assets/leckhampton.js`, `assets/leckhampton_osm.js`, `assets/gotthard.js` and `assets/gotthard_osm.js` is derived from the sources credited above and stays under their terms: the Open Government Licence v3.0 for the Leckhampton terrain, swisstopo's terms for free geodata (name the source) for the Gotthard terrain, and the ODbL for the OpenStreetMap data. If you share or adapt that data, keep those credits.

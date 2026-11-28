@@ -107,6 +107,7 @@
   body.clean #hud, body.clean #ctl, body.clean #place, body.clean #menu, body.clean #devices, body.clean #toast, body.clean #help, body.clean #log, body.clean #credit, body.clean #lapbar, body.clean #lapsay { display: none; }
   body.clean { cursor: none; }
   body.nocursor, body.nocursor * { cursor: none !important; }      /* riding, and the mouse left alone for a few seconds */
+  #fade { position: fixed; inset: 0; background: #0b0a09; opacity: 0; pointer-events: none; }
   #credit { position: fixed; right: 14px; bottom: 10px; font-size: 10px; letter-spacing: .04em; opacity: .7; text-shadow: 0 1px 6px rgba(0,0,0,.7); max-width: 46vw; text-align: right; }
 </style>
 <script type="importmap">
@@ -128,7 +129,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="ctl">
   <button id="devbtn" aria-expanded="false" title="Connect your bike, and turn on voice control"><span class="dd" id="dd-trainer"></span><span class="dd" id="dd-voice"></span><span id="devlabel">Connect bike</span></button>
@@ -218,6 +219,7 @@
   <div class="acts" style="margin-top:8px"><button id="tcx" title="Saves a .tcx file of this ride. Upload it at strava.com/upload/select, or to Garmin Connect, TrainingPeaks and others.">Download for Strava</button></div>
 </div>
 <div id="credit"></div>
+<div id="fade"></div>
 <div id="loading">Building the valley…</div>
 
 <script type="module">
@@ -293,19 +295,44 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.05, 9000);
 scene.add(camera);
 
+/* ---------- course: the invented valley, or a real road built from survey data ---------- */
+// ?course=leckhampton or ?course=gotthard: a real road. Its file can also set the sun, the look of the land, the side of
+// the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
+const COURSE = (c => ['leckhampton', 'gotthard'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+let real = null;
+if (COURSE !== 'valley') {
+  $('loading').textContent = 'Building ' + document.querySelector(`#places [data-p="${COURSE}"]`).textContent + '…';
+  const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
+  const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
+  await addScript(`assets/${COURSE}.js?v=${DATA}`);
+  await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
+  real = window.RIDE_COURSES[COURSE];
+  real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
+  const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
+  real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres (above real.alt, where a course gives one)
+  real.mask = b64 => { const m = b64 ? Uint8Array.from(atob(b64), c => c.charCodeAt(0)) : null; return (x, z) => {      // a map layer on the terrain's grid
+    if (!m) return false; const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
+    if (ix < 0 || iz < 0 || ix > g || iz > g) return false; const i = iz * (g + 1) + ix; return ((m[i >> 3] >> (i & 7)) & 1) === 1; }; };
+  real.wood = real.mask(real.osm.woods); // is this spot mapped as woodland?
+  real.rock = real.mask(real.osm.rock);  // mapped scree and bare rock
+  real.lakes = (real.osm.lakes || []).map(l => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [x, z] of l.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } return { ...l, box: [x0, x1, z0, z1] }; });
+  $('credit').textContent = real.credit + ' ' + real.osm.credit;
+}
+const PEAKS = !!real && real.look === 'alps';      // a real mountain road: pines, bare rock and old snow, in place of English fields
+
 /* ---------- sky, sun, haze ---------- */
 // ?theme=christmas: the same valley under snow at dusk, with lights in the trees and a few chalets
-const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
+const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' && !real;
 // ?theme=alpine: a high pass above the treeline: bare rock, snowfields, a glacier lake and crisp clear light
-const ALPINE = new URLSearchParams(location.search).get('theme') === 'alpine' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
+const ALPINE = new URLSearchParams(location.search).get('theme') === 'alpine' && !real;
 // ?season=spring|summer|autumn|winter (or a number, 0 to 4): a country lane through the year. Each lap is one season: the trees come into
 // blossom and leaf, turn, drop their leaves and stand bare under snow. SEASON is the point in the year the ride starts at.
 // ?theme=cotswolds: a summer lane between dry-stone walls, a honey-stone village and sheep on the wolds, ridden from first light to dusk
-const COTS = new URLSearchParams(location.search).get('theme') === 'cotswolds' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
-const SEASON = COTS ? 1.5001 : (v => v !== null && !XMAS && !ALPINE && new URLSearchParams(location.search).get('course') !== 'leckhampton'
+const COTS = new URLSearchParams(location.search).get('theme') === 'cotswolds' && !real;
+const SEASON = COTS ? 1.5001 : (v => v !== null && !XMAS && !ALPINE && !real
   ? ({ spring: 0.5, summer: 1.5, autumn: 2.55, winter: 3.6 }[v] ?? (parseFloat(v) || 0)) + 0.0001 : null)(new URLSearchParams(location.search).get('season'));
 const uYear = { value: SEASON || 0 }, uSeasTint = { value: new V3(1, 1, 1) }, uSeasDry = { value: 0 }, uFlowers = { value: 0 }, uLitter = { value: 0 }, uLeafFall = { value: 0 }, uGround = { value: 0 }, uPetal = { value: 0 }, uDapple = { value: 0 };
-const SUN_ELEV = XMAS ? 4.5 : ALPINE ? 17 : SEASON ? 14 : 11, SUN_AZ = -24;
+const SUN_ELEV = XMAS ? 4.5 : ALPINE ? 17 : SEASON ? 14 : real && real.sunElev || 11, SUN_AZ = real && real.sunAz != null ? real.sunAz : -24;
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEV), THREE.MathUtils.degToRad(SUN_AZ));
 const sunFlat = new V3(sunDir.x, 0, sunDir.z).normalize();
 
@@ -352,36 +379,15 @@ scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(XMAS ? 0xa6b4ea : ALPINE ? 0xa9b8ee : 0xa9b8ee, XMAS ? 0x9aa2b6 : ALPINE ? 0x77706a : 0x6b563a, 2.2);
 scene.add(hemi);
 
-/* ---------- course: the invented valley, or a real road built from survey data ---------- */
-const COURSE = new URLSearchParams(location.search).get('course') === 'leckhampton' ? 'leckhampton' : 'valley';
 const YEARLANE = !!SEASON && !COTS, RIDE_ID = YEARLANE ? 'seasons' : COURSE;      // The Four Seasons: built like the valley, but its own place for laps, ghost and log
 // Scenery mode (?scenery): the ride drifts along on its own at a gentle pace with nothing on screen and the weather
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
 const SCENERY = new URLSearchParams(location.search).get('scenery');
-let real = null;
-if (COURSE !== 'valley') {
-  $('loading').textContent = 'Building Leckhampton Hill…';
-  const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
-  await addScript(`assets/${COURSE}.js?v=${DATA}`);
-  await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
-  real = window.RIDE_COURSES[COURSE];
-  real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
-  const wb = Uint8Array.from(atob(real.osm.woods), c => c.charCodeAt(0));
-  real.wood = (x, z) => {                 // is this spot mapped as woodland?
-    const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
-    if (ix < 0 || iz < 0 || ix > g || iz > g) return false;
-    const i = iz * (g + 1) + ix; return ((wb[i >> 3] >> (i & 7)) & 1) === 1;
-  };
-  const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
-  real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
-  $('credit').textContent = real.credit + ' ' + real.osm.credit;
-}
 // Place is where you ride, season is what the land looks like, weather is the sky on top. Place and season are built
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
-  const PLACE = real ? 'leckhampton' : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = place === 'leckhampton' ? '?course=leckhampton' : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
+  const go = (place, look) => { location.search = place === 'leckhampton' || place === 'gotthard' ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -518,16 +524,22 @@ else if (ALPINE) for (let i = 0; i < 46; i++) {        // a balcony road cut int
   const r = 430 + 110 * Math.sin(a * 3 + 0.6) + 60 * Math.sin(a * 5 + 2.1);
   ctrl.push(new V3(Math.cos(a) * r, 40 + 16 * Math.sin(a * 2 + 1) + 4 * Math.sin(a * 5), Math.sin(a) * r));
 }
-const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
+// A course with a finish (a climb to the top of a pass) is ridden one way: the road is not joined end to end, and at the
+// finish the lap ends and the ride carries on from the start again. START and FINISH are metres along the road.
+const ONEWAY = !!(real && real.finish);
+const curve = new THREE.CatmullRomCurve3(ctrl, !ONEWAY, 'centripetal');
 curve.arcLengthDivisions = Math.max(4000, ctrl.length * 12);
 const LEN = curve.getLength();
 const N = Math.floor(LEN / 1.5);
 const P = curve.getSpacedPoints(N).slice(0, N);
-const T = P.map((_, i) => new V3().subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]).normalize());
+const T = P.map((_, i) => new V3().subVectors(P[ONEWAY ? Math.min(N - 1, i + 1) : (i + 1) % N], P[ONEWAY ? Math.max(0, i - 1) : (i - 1 + N) % N]).normalize());
 const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
+const START = real ? (real.start ?? 850) : 0;          // Leckhampton: begin on the lane about 150 m below where the hill steepens, not out in the vale
+const LAPLEN = ONEWAY ? Math.min(real.finish, LEN - 60) - START : LEN, FINISH = START + LAPLEN;
+const rideS = s => ONEWAY ? START + (((s - START) % LAPLEN) + LAPLEN) % LAPLEN : ((s % LEN) + LEN) % LEN;     // where on the road a distance ridden puts you
 
 function at(s, out) {
-  const f = (((s % LEN) + LEN) % LEN) / LEN * N;
+  const f = ONEWAY ? Math.min(N - 1.0001, Math.max(0, s / LEN * N)) : (((s % LEN) + LEN) % LEN) / LEN * N;
   const i = Math.floor(f) % N, j = (i + 1) % N, k = f - Math.floor(f);
   out.p.lerpVectors(P[i], P[j], k);
   out.t.lerpVectors(T[i], T[j], k).normalize();
@@ -620,8 +632,20 @@ function shapeOpen(x, z, h, rd) {                         // the lake's hollow a
   const dl = Math.hypot(x - LONE.x, z - LONE.z); if (dl < 140) h += 7.5 * Math.exp(-((dl / 44) ** 2)) * off;
   return h;
 }
+// a mapped lake: is this point on its water? (a crossing count against the shore)
+function lakeAt(x, z) {
+  if (!real) return null;
+  for (const l of real.lakes) {
+    const [x0, x1, z0, z1] = l.box; if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+    let c = false; const p = l.pts;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < p[j][0] + (z - p[j][1]) / (p[i][1] - p[j][1]) * (p[i][0] - p[j][0])) c = !c;
+    if (c) return l;
+  }
+  return null;
+}
 function terrainH(x, z) {
-  const b = baseH(x, z), n = nearRoad(x, z);
+  let b = baseH(x, z); const n = nearRoad(x, z);
+  if (PEAKS && (!n || n.d > 8)) { const l = lakeAt(x, z); if (l) b = Math.min(b, l.y - 1.6); }      // the lake bed lies under its water
   if (!n) return SEASON ? shapeOpen(x, z, b, 99) : b;
   const k = real ? smooth(6, 34, n.d) : ALPINE ? smooth(6.5, 30, n.d) : smooth(9, 62, n.d);     // a real hillside keeps its shape closer to the road
   let h = (n.y - 0.6) * (1 - k) + b * k;
@@ -629,6 +653,7 @@ function terrainH(x, z) {
   return h;
 }
 const TS0 = real ? real.size : 3200;
+const SNOWY = PEAKS ? (real.snow || [1350, 1650]) : [205, 285];       // the high pass: where the snow begins and where it lies everywhere
 if (SEASON) { const W = 384, d = new Uint8Array(W * W * 4); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const v = Math.round(255 * openW((i + 0.5) / W * TS0 - TS0 / 2, (j + 0.5) / W * TS0 - TS0 / 2)); d.set([v, v, v, 255], (j * W + i) * 4); }
   const t = new THREE.DataTexture(d, W, W, THREE.RGBAFormat, THREE.UnsignedByteType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; uOpenT.value = t; }
 const TS = real ? real.size : 3200, TG = real ? real.cells : ALPINE ? 560 : 400, TC = TS / TG, TW = TG + 1;
@@ -658,6 +683,15 @@ if (SEASON) { const ft = new Float32Array(TW * TW * 3); for (let k = 0; k < TW *
 tGeo.computeVertexNormals();
 {
   const nrm = tGeo.attributes.normal.array, col = new THREE.Color();
+  const scree = PEAKS ? new Float32Array(TW * TW) : null;          // the mapped scree, blurred, so its edge is a ragged blend and not a line on the grid
+  if (PEAKS) {
+    for (let k = 0; k < TW * TW; k++) scree[k] = real.rock(tPos[k * 3], tPos[k * 3 + 2]) ? 1 : 0;
+    const tmp = new Float32Array(TW * TW), B = 3;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = ix + d; if (j >= 0 && j < TW) { a += scree[iz * TW + j]; n++; } } tmp[iz * TW + ix] = a / n; }
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = iz + d; if (j >= 0 && j < TW) { a += tmp[j * TW + ix]; n++; } } scree[iz * TW + ix] = a / n; }
+    }
+  }
   const gA = ALPINE ? new THREE.Color(0.95, 0.9, 0.58) : new THREE.Color(0.8, 0.95, 0.7), gB = ALPINE ? new THREE.Color(1.32, 1.02, 0.6) : new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
@@ -666,6 +700,10 @@ tGeo.computeVertexNormals();
       rk = Math.max(smooth(0.93, 0.74, ny), smooth(0.5, 0.64, fbm(x / 70 + 31, z / 70 + 17, 3)) * smooth(24, 50, h) * 0.95, smooth(47.5, 44.5, h));     // a gravel beach round the lakes
       sn = Math.max(0,
                     smooth(0.47, 0.56, fbm(x / 48 + 63, z / 48 + 41, 3)) * smooth(0.62, 0.85, ny) * smooth(95, 150, h) * 1.15);
+    } else if (PEAKS) {                                     // a real pass: the mapped scree and rock, turf between the boulders, and old snow lying in the hollows up high
+      const s0 = SNOWY[0];
+      rk = Math.max(smooth(0.9, 0.7, ny), smooth(0.35, 0.8, scree[k] + (fbm(x / 26 + 5, z / 26 + 9, 3) - 0.5) * 0.9) * 0.9);
+      sn = smooth(0.48, 0.58, fbm(x / 60 + 63, z / 60 + 41, 3)) * smooth(0.55, 0.8, ny) * smooth(s0 - 250, s0, h) * 1.15;
     }
     col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
     if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
@@ -716,7 +754,7 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
     vec3 rc = mix(r1, r2, 0.4) * (0.35 + l2 * 1.2 + l3 * 1.6);                          // light and dark bands across whole rock faces
     float rockAmt = smoothstep(0.3, 0.7, vMix.x + (l2 - 0.3) * 0.9);                     // ragged edges where grass gives way to rock
     float snowAmt = smoothstep(0.35, 0.65, vMix.y + (l3 - 0.3) * 0.8);
-    ${ALPINE ? `{                                          // cliffs: sample the rock from three sides so it never stretches, with strata; snow decided per pixel, so its edge is crisp
+    ${ALPINE || PEAKS ? `{                                          // cliffs: sample the rock from three sides so it never stretches, with strata; snow decided per pixel, so its edge is crisp
       vec3 tn = normalize(vTN), bw = pow(abs(tn), vec3(5.)); bw /= bw.x + bw.y + bw.z;
       #define TRI(sc) (texture2D(uRock, vTP.zy * sc).rgb * bw.x + texture2D(uRock, vTP.xz * sc).rgb * bw.y + texture2D(uRock, vTP.xy * sc).rgb * bw.z)
       vec3 t1 = TRI(0.085), t2 = TRI(0.0125), t3 = TRI(0.0027);
@@ -725,7 +763,7 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
       rc *= 0.88 + 0.2 * smoothstep(-0.5, 0.5, sin(vTP.y * 0.11 + m3 * 7. + m2 * 3.));                  // beds of rock, tilted and broken
       rc *= mix(0.5, 1.08, smoothstep(0.16, 0.36, dot(t1, vec3(0.333)) * 0.5 + m2 * 0.5));                 // cracks and joints, dark
       rc = mix(rc, vec3(dot(rc, vec3(0.333))) * vec3(0.95, 0.95, 1.0), 0.65);
-      float sh = smoothstep(205., 285., vTP.y + (m3 - 0.3) * 150. + (m2 - 0.3) * 40.);
+      float sh = smoothstep(${SNOWY[0].toFixed(1)}, ${SNOWY[1].toFixed(1)}, vTP.y + (m3 - 0.3) * 150. + (m2 - 0.3) * 40.);
       float ss = smoothstep(0.14, 0.4, tn.y + (m2 - 0.3) * 0.7 + (dot(t1, vec3(0.333)) - 0.3) * 0.3);
       snowAmt = max(sh * ss, snowAmt * step(tn.y, 2.));
       rockAmt = max(rockAmt, smoothstep(0.78, 0.6, tn.y + (m2 - 0.33) * 0.4));
@@ -790,7 +828,7 @@ if (SEASON) {                                               // the lake beside t
   snowify(lakeMat, 'lake');
   const lake = new THREE.Mesh(lg, lakeMat); lake.receiveShadow = true; lake.frustumCulled = false; scene.add(lake);
 }
-if (ALPINE) {                                               // the glacier lake: milky turquoise, still enough to hold the sky
+if (ALPINE || PEAKS) {                                      // the glacier lake: milky turquoise, still enough to hold the sky
   const lakeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0, envMapIntensity: 1.3 });
   lakeMat.onBeforeCompile = sh => {                       // pale and milky in the shallows, deep teal out in the middle, with a faint breeze on it
     sh.uniforms.uTime = uTime;
@@ -801,8 +839,13 @@ if (ALPINE) {                                               // the glacier lake:
       diffuseColor.rgb *= lc * (0.92 + 0.16 * rip);`);
   };
   snowify(lakeMat, 'lake');
-  const lake = new THREE.Mesh(new THREE.RingGeometry(700, 1300, 96, 1), lakeMat);
-  lake.rotation.x = -Math.PI / 2; lake.position.y = 44; lake.receiveShadow = true; scene.add(lake);
+  if (ALPINE) {
+    const lake = new THREE.Mesh(new THREE.RingGeometry(700, 1300, 96, 1), lakeMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.y = 44; lake.receiveShadow = true; scene.add(lake);
+  } else for (const l of real.lakes) {                    // the mapped lakes, each at the level of its own water
+    const lake = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(l.pts.map(([x, z]) => new THREE.Vector2(x, -z)))), lakeMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.y = l.y; lake.receiveShadow = true; scene.add(lake);
+  }
   const pm = new THREE.Matrix4();
   // boulders fallen from the cliffs, scattered over the turf
   const bg = new THREE.IcosahedronGeometry(1, 1), bp = bg.attributes.position;
@@ -813,8 +856,8 @@ if (ALPINE) {                                               // the glacier lake:
   for (let t = 0; t < 40000 && bn < NB; t++) {
     const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, d = 7 + Math.pow(rnd(), 1.7) * 150, x = P[i].x + R[i].x * d * sd, z = P[i].z + R[i].z * d * sd;
     const nr = nearRoad(x, z); if (!nr || nr.d < 6.5) continue;
-    if (fbm(x / 55 + 11, z / 55 + 29, 3) < 0.5) continue;                 // in drifts, not evenly
-    const y = meshH(x, z); if (y < 46) continue;
+    if (fbm(x / 55 + 11, z / 55 + 29, 3) < (PEAKS && real.rock(x, z) ? 0.38 : 0.5)) continue;                 // in drifts, not evenly; thickest on the mapped scree
+    const y = meshH(x, z); if (ALPINE ? y < 46 : lakeAt(x, z) || real.wood(x, z)) continue;
     const sz = 0.25 + Math.pow(rnd(), 3) * 2.6;
     rocks.setMatrixAt(bn++, pm.compose(bps.set(x, y + sz * 0.12, z), bq.setFromEuler(be.set(rnd() * 0.5, rnd() * 6.28, rnd() * 0.5)), bs3.set(sz * (0.8 + rnd() * 0.5), sz * (0.6 + rnd() * 0.4), sz * (0.8 + rnd() * 0.5))));
   }
@@ -825,12 +868,13 @@ if (ALPINE) {                                               // the glacier lake:
 /* ---------- road ---------- */
 const TILES = Math.round(LEN / 12);
 function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
-  const pos = new Float32Array((N + 1) * 6), uv = new Float32Array((N + 1) * 4), idx = new Uint32Array(N * 6);
-  for (let i = 0; i <= N; i++) {
+  const M = ONEWAY ? N - 1 : N;          // a one-way road has two ends; a loop closes on itself
+  const pos = new Float32Array((M + 1) * 6), uv = new Float32Array((M + 1) * 4), idx = new Uint32Array(M * 6);
+  for (let i = 0; i <= M; i++) {
     const j = i % N, p = P[j], r = R[j];
     pos.set([p.x + r.x * offA, p.y + dyA, p.z + r.z * offA, p.x + r.x * offB, p.y + dyB, p.z + r.z * offB], i * 6);
     uv.set([uA, i / N * vTiles, uB, i / N * vTiles], i * 4);
-    if (i < N) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
+    if (i < M) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -1016,8 +1060,8 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
       const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
       let y = meshH(x, z);
       if (d < 6.8) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - 3.5) / 3.3);
-      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1);
-      ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5);
+      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1), onRoad = PEAKS && nearRoad(x, z).d < 3.7;
+      ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5); if (onRoad) sc.setScalar(0);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, ALPINE ? col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25) : col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
     }
@@ -1048,7 +1092,7 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
 
 /* ---------- 19th-century touches (real courses): sheep on the hill, hay stooks in the vale ---------- */
 const stamps = [];       // patches where the meadow is grazed short or cut to stubble
-if (real) {
+if (real && !PEAKS) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const open = (x, z) => Math.abs(x) < TS / 2 - 60 && Math.abs(z) < TS / 2 - 60 && !real.wood(x, z);
   const slopeAt = (x, z) => Math.hypot(demH(x + 10, z) - demH(x - 10, z), demH(x, z + 10) - demH(x, z - 10)) / 20;
@@ -1524,7 +1568,7 @@ if (COTS) {
     }
   }
   let treeMap = boughMap;
-  if (real) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
+  if (real && !PEAKS) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
     pos.length = uv.length = nrm.length = idx.length = 0;
     const [lc, lg] = canvas2d(256, 256);
     for (let i = 0; i < 760; i++) {
@@ -1561,7 +1605,7 @@ if (COTS) {
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
   };
-  const trunkGeo = real ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
+  const trunkGeo = real && !PEAKS ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
   const spots = [];
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
   if (real) {
@@ -2101,7 +2145,8 @@ const uLid = { value: 0 }, uCloudLit = { value: new V3() }, uCloudDark = { value
         gl_FragColor = vec4(mix(uHaze, col, 0.25 + 0.75 * fade), d * fade * 0.92 * uCloud * mix(1., smoothstep(0.25, 0.6, (vW.y - cameraPosition.y) / length(vW - cameraPosition)), uLid));
       }`
   }));
-  clouds.position.y = 1400; clouds.frustumCulled = false; clouds.renderOrder = 2; scene.add(clouds);
+  clouds.position.y = PEAKS ? Math.max(1400, real.demMax + 450) : 1400;          // over a real pass, above its peaks
+  clouds.frustumCulled = false; clouds.renderOrder = 2; scene.add(clouds);
 
   const n = 700, a = new Float32Array(n * 3);
   for (let i = 0; i < n * 3; i++) a[i] = rnd() * 40;
@@ -2250,6 +2295,7 @@ const WEATHER = {
   mist:     { sun: 5,   sunCol: [1, 0.8, 0.6], hemi: 2.6, fog: 0.0075, fogCol: hz.map(v => v * 0.95), dome: 0.6, domeH: hz, domeZ: hz.map(v => v * 0.8),
               cloud: 0.3, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1.8, rain: 0, rough: 0.7, tint: 0.85, ground: 0.95, paint: 0, expo: 0.33 },
 };
+if (PEAKS) WEATHER.golden.fog = 0.00045;          // a real pass: clear mountain air, so the far peaks stand out
 // Christmas dusk: the last low sun, a blue sky closing in, light snow falling.
 WEATHER.snow = { sun: 5, sunCol: [1, 0.64, 0.46], hemi: 2.5, fog: 0.0015, fogCol: [hz[0] * 0.8, hz[1] * 0.86, hz[2] * 1.05], dome: 0.4, domeH: hz, domeZ: grey(0.26, 0.33, 0.62),
                  cloud: 0.8, cLit: grey(1.7, 1.2, 1.05), cDark: grey(0.34, 0.4, 0.62), mote: 0, rays: 0.8, rain: 0, rough: 0.5, tint: 0.62, ground: 1, paint: 0, expo: 0.38, snow: 1 };
@@ -2538,12 +2584,11 @@ addEventListener('resize', () => {
 });
 
 /* ---------- input: keys, slider, smart trainer ---------- */
-const START = real ? 850 : 0;          // Leckhampton: begin on the lane about 150 m below where the hill steepens, not out in the vale
 const st = { s: START, v: 6, power: 220, target: 220, dist: 0, trainer: false, stopped: false, time: 0, work: 0, climb: 0, track: [], sampled: -1 };
 window.ride = st; st.haze = hazeCol; st.built = st0;
 st.goNear = (x, z) => { let b = 0, bd = 1e12; for (let i = 0; i < N; i++) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } st.s = Math.max(0, b * LEN / N - 60); return Math.round(Math.sqrt(bd)); };   // for checking: ride to the road nearest a point
-st.weather = (n, i) => setWeather(n, i); st.dbg = { featAt, P, N, OPEN }; st.st0 = st0; st.settle = uSettle; st.len = LEN;
-const skip = m => { st.s = (((st.s + m) % LEN) + LEN) % LEN; if (st.lapVoid) st.lapVoid(); };   // a lap with a skip in it does not count
+st.weather = (n, i) => setWeather(n, i); st.dbg = { featAt, P, N, OPEN }; st.st0 = st0; st.settle = uSettle; st.len = LEN; st.lapLen = LAPLEN;
+const skip = m => { st.s = rideS(st.s + m); if (st.lapVoid) st.lapVoid(); };   // a lap with a skip in it does not count
 const setTarget = w => { st.target = Math.min(900, Math.max(0, w)); $('pwr').value = st.target; };
 addEventListener('keydown', e => {
   if (e.key === 'ArrowUp') setTarget(st.target + 10);
@@ -2604,12 +2649,19 @@ const bngToLatLon = (E, N) => {
   for (let i = 0; i < 10; i++) { const w = a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2); phi = Math.atan2(z2 + e2 * w * Math.sin(phi), pr); }
   return [phi * 180 / Math.PI, Math.atan2(y2, x2) * 180 / Math.PI];
 };
+// Swiss grid (LV95) easting/northing -> WGS84 latitude/longitude (swisstopo's approximate formulas; good to about a metre)
+const lv95ToLatLon = (E, N) => {
+  const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+  const lon = 2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y ** 3;
+  const lat = 16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.014 * x ** 3;
+  return [lat * 100 / 36, lon * 100 / 36];
+};
 const rideFile = () => {
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'), pts = st.track, t0 = pts[0][0];
   const body = pts.map(([t, x, y, z, d, v, w]) => {
     let pos = '';
-    if (real && real.origin) { const [la, lo] = bngToLatLon(real.origin[0] + x, real.origin[1] - z); pos = `<Position><LatitudeDegrees>${la.toFixed(6)}</LatitudeDegrees><LongitudeDegrees>${lo.toFixed(6)}</LongitudeDegrees></Position>`; }
-    return `<Trackpoint><Time>${iso(t)}</Time>${pos}<AltitudeMeters>${y.toFixed(1)}</AltitudeMeters><DistanceMeters>${d.toFixed(1)}</DistanceMeters>`
+    if (real && real.origin) { const [la, lo] = (real.proj === 'lv95' ? lv95ToLatLon : bngToLatLon)(real.origin[0] + x, real.origin[1] - z); pos = `<Position><LatitudeDegrees>${la.toFixed(6)}</LatitudeDegrees><LongitudeDegrees>${lo.toFixed(6)}</LongitudeDegrees></Position>`; }
+    return `<Trackpoint><Time>${iso(t)}</Time>${pos}<AltitudeMeters>${(y + (real && real.alt || 0)).toFixed(1)}</AltitudeMeters><DistanceMeters>${d.toFixed(1)}</DistanceMeters>`
       + `<Extensions><ns3:TPX><ns3:Speed>${v.toFixed(2)}</ns3:Speed><ns3:Watts>${Math.round(w)}</ns3:Watts></ns3:TPX></Extensions></Trackpoint>`;
   }).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -2618,13 +2670,13 @@ const rideFile = () => {
 <Lap StartTime="${iso(t0)}"><TotalTimeSeconds>${Math.round(st.time)}</TotalTimeSeconds><DistanceMeters>${st.dist.toFixed(1)}</DistanceMeters><Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod>
 <Track>
 ${body}
-</Track></Lap><Notes>Golden Hour Ride, ${real ? 'Leckhampton Hill' : 'the valley'}</Notes></Activity></Activities>
+</Track></Lap><Notes>Golden Hour Ride, ${real ? st.place : 'the valley'}</Notes></Activity></Activities>
 </TrainingCenterDatabase>`;
 };
 st.rideFile = rideFile;                                    // for testing
 const rideFileName = () => { const d = new Date(st.track[0][0]), two = n => String(n).padStart(2, '0'); return `golden-hour-ride-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.tcx`; };
 st.rideFile = () => st.track.length < 2 ? null : { name: rideFileName(), text: rideFile() };   // for the phone remote, which can fetch the file
-st.place = real ? 'Leckhampton Hill' : YEARLANE ? 'The Four Seasons' : XMAS ? 'Alps at Christmas' : 'Alps';
+st.place = real ? $('places').querySelector(`[data-p="${COURSE}"]`).textContent : YEARLANE ? 'The Four Seasons' : XMAS ? 'Alps at Christmas' : 'Alps';
 $('tcx').addEventListener('click', () => {
   if (st.track.length < 2) return;
   const a = document.createElement('a');
@@ -3244,6 +3296,7 @@ try { const k = JSON.parse(localStorage.getItem(SND_KEY)); if (k) for (const f o
 const sndBuf = name => snd.bufs[name] ||= fetch(`assets/sound/${name}.mp3`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(b => audio.ac.decodeAudioData(b)).catch(() => null);
 // where each sound lives: [file, how far round the course (0 to 1), which side (+1 right, -1 left), metres off the road, how far it carries, how loud]
 const WORLD = XMAS || SEASON || ALPINE ? { bed: null, at: [] }
+  : real && real.sounds ? real.sounds
   : real ? { bed: ['skylark', 0.15], at: [['church', 0.04, -1, 320, 620, 1]] }
   : { bed: ['birds', 0.5], at: [['stream', 0.18, 1, 12, 130, 0.5], ['cowbells', 0.45, -1, 70, 300, 0.75], ['pines', 0.62, 1, 14, 150, 0.35], ['church', 0.85, -1, 320, 620, 1]] };
 function startWorld() {
@@ -3313,7 +3366,7 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 
 /* ---------- ride ---------- */
 const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0 };      // photo mode: where the still camera stands and looks
-const MASS = 80, LANE = STILL ? 0 : -1.75, clock = new THREE.Clock();
+const KEEP = real && real.drive === 'right' ? 1 : -1, MASS = 80, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
 
 /* ---------- pacer: a computer rider who holds a steady power on the same road ----------
@@ -3383,7 +3436,7 @@ st.pacerResult = () => {
 const tagAt = new V3();                                   // (their watts sit under the gap, bottom left; the amber jersey is the only marker on the road)
 function stepPacer(dt) {
   if (!pacer.on) return;
-  const pp = at(st.s + pacer.gap, pacer.pose);
+  const pp = at(rideS(st.s + pacer.gap), pacer.pose);
   if (!st.stopped) {
     // a friendly pacer eases to just over half power while you are more than 20 seconds behind
     const want = pacer.wait && pacer.secs > 20 ? pacer.watts * 0.55 : pacer.watts;
@@ -3395,8 +3448,8 @@ function stepPacer(dt) {
     pacer.secs = pacer.gap > 0 ? pacer.gap / Math.max(st.v, 1.5) : pacer.gap / Math.max(pacer.v, 1.5);
     pacer.crank += dt * Math.PI * 2 * 85 / 60; pacer.pedal();
   }
-  at(st.s + pacer.gap, pp);
-  pacer.rig.position.copy(pp.p).addScaledVector(pp.r, LANE + 0.9);   // a little nearer the middle of the road than you, so you can ride past
+  at(rideS(st.s + pacer.gap), pp);
+  pacer.rig.position.copy(pp.p).addScaledVector(pp.r, LANE - 0.9 * KEEP);   // a little nearer the middle of the road than you, so you can ride past
   tagAt.copy(pacer.rig.position).add(pp.t); pacer.rig.lookAt(tagAt);
 }
 
@@ -3464,8 +3517,8 @@ function stepGhost(dt) {
   ghost.gap = gd - (st.dist - ghost.d0);
   ghost.secs = ghost.gap > 0 ? ghost.gap / Math.max(st.v, 1.5) : ghost.gap / Math.max(gv, 1.5);
   if (!st.stopped && gv > 0.3) { ghost.crank += dt * Math.PI * 2 * 85 / 60; ghost.pedal(); }
-  const pp = at(st.s + ghost.gap, ghost.pose);
-  ghost.rig.position.copy(pp.p).addScaledVector(pp.r, LANE + (pacer.on ? 1.6 : 0.9));   // the pacer's line, or beside it when both ride
+  const pp = at(rideS(st.s + ghost.gap), ghost.pose);
+  ghost.rig.position.copy(pp.p).addScaledVector(pp.r, LANE - (pacer.on ? 1.6 : 0.9) * KEEP);   // the pacer's line, or beside it when both ride
   tagAt.copy(ghost.rig.position).add(pp.t); ghost.rig.lookAt(tagAt);
 }
 let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
@@ -3476,18 +3529,18 @@ let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
    are riders at a fixed power, whose lap the game works out by riding the course itself with the same sums it uses for
    you; My best is your own best lap. It is deliberately quiet: one line of text at each quarter, gold when you are ahead,
    plain when you are behind, never red, and past a minute behind it stops counting. A lap with a skip in it does not count. */
-const LAP_KEY = 'golden-hour-ride-lap-' + RIDE_ID, LAP_SET = 'golden-hour-ride-laptarget', LSTEP = 25, LN = Math.ceil(LEN / LSTEP);
+const LAP_KEY = 'golden-hour-ride-lap-' + RIDE_ID, LAP_SET = 'golden-hour-ride-laptarget', LSTEP = 25, LN = Math.ceil(LAPLEN / LSTEP);
 const LEVELS = { easy: ['Easy', 130], steady: ['Steady', 170], strong: ['Strong', 240] };   // on the Alps lap: about 11:00, 8:40 and 7:00
 const lap = { live: true, n: 1, t: 0, p: 0, splits: [0], done: [], target: 'off', said: 0, sayT: 0, tables: {} }, lpose = mkPose();
 let bestLap = (() => { try { const b = JSON.parse(localStorage.getItem(LAP_KEY)); return b && Array.isArray(b.s) && b.s.length === LN + 1 ? b : null; } catch { return null; } })();
 let slopes = null;
 // the time at every 25 m of a lap ridden at steady watts: two laps, keeping the second, so it starts at speed
 const levelTable = watts => {
-  if (!slopes) { slopes = new Float32Array(LN + 1); for (let i = 0; i <= LN; i++) slopes[i] = at((START + i * LSTEP) % LEN, lpose).t.y; }
+  if (!slopes) { slopes = new Float32Array(LN + 1); for (let i = 0; i <= LN; i++) slopes[i] = at(rideS(START + i * LSTEP), lpose).t.y; }
   const T = new Array(LN + 1); let v = 6;
   for (let pass = 0; pass < 2; pass++) {
     let p = 0, t = 0, next = 0;
-    while (p < LEN) {
+    while (p < LAPLEN) {
       while (next < LN && p >= next * LSTEP) T[next++] = t;
       const y = slopes[Math.min(LN, Math.round(p / LSTEP))], slope = y > 0 ? y : y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
       v = Math.max(0.5, v + (watts / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake) / MASS * 0.1);
@@ -3499,7 +3552,7 @@ const levelTable = watts => {
 };
 const targetTable = () => lap.target === 'best' ? (bestLap && bestLap.s) : LEVELS[lap.target] ? (lap.tables[lap.target] ||= levelTable(LEVELS[lap.target][1])) : null;
 const targetName = () => lap.target === 'best' ? 'your best' : LEVELS[lap.target][0];
-const timeAt = (T, p) => { const i = Math.min(LN - 1, Math.floor(p / LSTEP)), len = i === LN - 1 ? LEN - i * LSTEP : LSTEP; return T[i] + (T[i + 1] - T[i]) * Math.min(1, (p - i * LSTEP) / len); };
+const timeAt = (T, p) => { const i = Math.min(LN - 1, Math.floor(p / LSTEP)), len = i === LN - 1 ? LAPLEN - i * LSTEP : LSTEP; return T[i] + (T[i + 1] - T[i]) * Math.min(1, (p - i * LSTEP) / len); };
 const secs = x => Math.max(1, Math.round(x)) + ' s';
 const lapSay = (a, b, gold, hold = 6) => { $('lapsay-a').textContent = a; $('lapsay-b').textContent = b; $('lapsay').className = 'on' + (gold ? ' gold' : ''); lap.sayT = hold; };
 const lapNote = () => {
@@ -3529,17 +3582,17 @@ const finishLap = () => {
 };
 function stepLap(dt) {
   if (SCENERY !== null) return;
-  const p = (((st.s - START) % LEN) + LEN) % LEN;
+  const p = ONEWAY ? rideS(st.s) - START : (((st.s - START) % LEN) + LEN) % LEN;
   if (lap.sayT > 0 && (lap.sayT -= dt) <= 0) $('lapsay').classList.remove('on');
   if (lap.p === null) lap.p = p;                           // just skipped: pick the road up from here, no lap running
   else if (!st.stopped) {
-    const crossed = p < lap.p - LEN / 2;                   // round past the line
+    const crossed = p < lap.p - LAPLEN / 2;                // round past the line (or, one way, over the top and back to the start)
     if (lap.live) {
       lap.t += dt;
       if (crossed) finishLap();
       else {
         const i = Math.floor(p / LSTEP); while (lap.splits.length <= i && lap.splits.length < LN) lap.splits.push(lap.t);
-        const q = Math.floor(p / LEN * 4), T = q > lap.said && q < 4 && targetTable();
+        const q = Math.floor(p / LAPLEN * 4), T = q > lap.said && q < 4 && targetTable();
         if (q > lap.said) lap.said = q;
         if (T) {
           const gap = timeAt(T, p) - lap.t, where = ['', 'A quarter round', 'Halfway', 'Three quarters'][q];
@@ -3554,9 +3607,15 @@ function stepLap(dt) {
   }
   const show = lap.target !== 'off' && lap.live;
   if ($('lapbar').hidden === show) $('lapbar').hidden = !show;
-  if (show) $('lapfill').style.transform = `scaleX(${(p / LEN).toFixed(4)})`;
+  if (show) $('lapfill').style.transform = `scaleX(${(p / LAPLEN).toFixed(4)})`;
 }
 st.lapVoid = () => { lap.live = false; lap.p = null; };
+// Over the top of a one-way course: a word about where you are, and the picture comes up again at the start.
+function atFinish() {
+  const f = $('fade'); f.style.transition = 'none'; f.style.opacity = 1;
+  requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = 'opacity 2.8s'; f.style.opacity = 0; }));
+  if (real.top && lap.target === 'off') lapSay(real.top[0], real.top[1], true, 7);
+}
 st.lapReset = () => { lap.done = []; lap.n = 1; };          // New ride: the count starts again; the lap in progress carries on
 st.lapResult = () => lap.done.length ? `Lap${lap.done.length > 1 ? 's' : ''}: ${lap.done.slice(-8).map(clockTime).join(' · ')}${bestLap ? `. Your best here: ${clockTime(bestLap.t)}` : ''}` : '';
 st.laps = () => ({ done: lap.done.slice(-8).map(t => Math.round(t)), best: bestLap ? Math.round(bestLap.t) : 0 });   // for the phone's summary
@@ -3572,7 +3631,7 @@ const ALP_PLAN = [[0, 'alpsun'], [1.2, 'overcast'], [1.4, 'rain'], [1.75, 'overc
 const alpLap0 = +(new URLSearchParams(location.search).get('lap') || 0);
 let alpI = -1;
 if (ALPINE && SCENERY !== null) st.s = (alpLap0 % 1) * LEN;
-if (QS.has('at')) st.s = +QS.get('at') * LEN;                // photo mode: where on the lap to stand
+if (QS.has('at')) st.s = rideS(+QS.get('at') * LEN);                // photo mode: where on the lap to stand
 if (SCENERY !== null) { setClean(true); st.target = st.power = 90; if (SCENERY === 'nobars') rig.visible = false; }
 
 function tick() {
@@ -3602,7 +3661,7 @@ function tick() {
       st.sampled = st.time; st.track.push([Date.now(), pose.p.x, pose.p.y, pose.p.z, st.dist, st.v, st.power]);
     }
   }
-  st.s = (st.s + st.v * dt) % LEN;
+  { const was = st.s; st.s = rideS(st.s + st.v * dt); if (ONEWAY && st.s < was - LAPLEN / 2) atFinish(); }
   if (stepSeason) stepSeason();
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 
