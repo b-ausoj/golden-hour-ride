@@ -5,7 +5,7 @@ Route: OpenStreetMap. Airolo to the foot of the Tremola from the OSM bicycle rou
   from its mapped ways, so the router can't send it up the new road instead.
 Heights: swisstopo swissALTI3D (2 m), free geodata of the Swiss Confederation. Road profile sampled at 2 m;
   surrounding terrain at 10 m.
-Woods, trees, walls, scree and lakes: OpenStreetMap (Overpass).
+Woods, trees, walls, scree and lakes, and the road surface (asphalt, concrete or granite setts): OpenStreetMap (Overpass).
 Run from the project folder:  python3 tools/build_gotthard.py   (about 120 MB of terrain tiles are cached in tools/.cache)
 """
 import array, base64, json, math, os, struct, sys, time, urllib.request, urllib.parse, urllib.error
@@ -261,13 +261,47 @@ dem = struct.pack('<%dH' % len(grid), *[round((h - lo) / (hi - lo) * 65535) for 
 
 SAMPLE = 2                                     # a control point every 5 m: the hairpins are tight
 road = [[round(line[k][0] - cE, 2), round(hts[k], 2), round(-(line[k][1] - cN), 2)] for k in range(0, len(line), SAMPLE)]
+
+# ---- the road surface, from the surface tags of the OpenStreetMap ways the route follows
+# The Tremola is granite setts for most of its hairpins, with asphalt and concrete lower down and asphalt by the hospice.
+# Each control point takes the surface of the nearest way running the same way; paths and tracks only when no road is close.
+q = '[out:json][timeout:120];way["highway"](46.525,8.55,46.575,8.62);out tags geom;'
+SURF = {'sett': 'sett', 'cobblestone': 'sett', 'unhewn_cobblestone': 'sett', 'concrete': 'concrete', 'concrete:plates': 'concrete'}
+segs, buckets = [], {}
+for w in json.loads(get(OVERPASS, 'gotthard_highways_surface.json', urllib.parse.urlencode({'data': q}).encode()))['elements']:
+    g, side = [to_lv95(p['lat'], p['lon']) for p in w['geometry']], 6 if w['tags'].get('highway') in ('footway', 'path', 'track', 'steps', 'service', 'cycleway') else 0
+    for a, b in zip(g, g[1:]):
+        if math.dist(a, b) < 0.05: continue
+        segs.append((a, b, SURF.get(w['tags'].get('surface'), 'asphalt'), side))
+        for i in range(math.floor(min(a[0], b[0]) / 50) - 1, math.floor(max(a[0], b[0]) / 50) + 2):
+            for j in range(math.floor(min(a[1], b[1]) / 50) - 1, math.floor(max(a[1], b[1]) / 50) + 2): buckets.setdefault((i, j), []).append(len(segs) - 1)
+def surface_at(k):
+    (E, N), a0, b0 = line[k], line[max(0, k - 2)], line[min(len(line) - 1, k + 2)]
+    dl, best = math.dist(a0, b0) or 1, (1e9, 'asphalt')
+    for s in buckets.get((math.floor(E / 50), math.floor(N / 50)), []):
+        (x1, y1), (x2, y2), kind, side = segs[s]; L = math.hypot(x2 - x1, y2 - y1)
+        t = max(0, min(1, ((E - x1) * (x2 - x1) + (N - y1) * (y2 - y1)) / L / L))
+        d = math.hypot(E - x1 - t * (x2 - x1), N - y1 - t * (y2 - y1)) + side
+        if abs(((b0[0] - a0[0]) * (x2 - x1) + (b0[1] - a0[1]) * (y2 - y1)) / dl / L) < 0.6: d += 20      # a way crossing ours
+        if d < best[0]: best = (d, kind)
+    return best[1]
+kinds = [surface_at(k) for k in range(0, len(line), SAMPLE)]
+surface = []                                   # runs: [first control point, surface]; a run under 15 m is noise at a junction
+for i, s in enumerate(kinds):
+    if not surface or surface[-1][1] != s: surface.append([i, s])
+surface = [r for n, r in enumerate(surface) if (surface[n + 1][0] if n + 1 < len(surface) else len(kinds)) - r[0] >= 3]
+surface = [r for n, r in enumerate(surface) if n == 0 or r[1] != surface[n - 1][1]]
+surface[0][0] = 0
+ride = lambda i: max(0, min(top, i * SAMPLE) - start) * STEP
+for s in ('sett', 'concrete'):
+    print('%s: %.1f km of the climb' % (s, sum(ride(surface[n + 1][0] if n + 1 < len(surface) else len(kinds)) - ride(r[0]) for n, r in enumerate(surface) if r[1] == s) / 1000))
 total = (len(line) - 1) * STEP
 at = lambda m: round(m / total, 4)             # world sounds sit at a fraction of the road
 sounds = {'bed': ['birds', 0.3], 'at': [['church', at(start * STEP + 150), -1, 260, 620, 1], ['pines', at(2300), 1, 30, 160, 0.35],
           ['cowbells', at(4600), 1, 80, 320, 0.75], ['stream', at(9200), -1, 35, 200, 0.55]]}
 course = {'name': 'Gotthard Pass by the Tremola', 'size': size, 'cells': cells, 'origin': [cE, cN], 'proj': 'lv95', 'alt': ALT,
           'demMin': lo, 'demMax': hi, 'road': road, 'start': round(start * STEP), 'finish': round(top * STEP), 'look': 'alps', 'drive': 'right',
-          'sunAz': -5, 'sunElev': 18, 'snow': [2480 - ALT, 2760 - ALT], 'top': ['Passo del San Gottardo', '%d m' % round(hts[top] + ALT)], 'sounds': sounds,
+          'sunAz': -5, 'sunElev': 18, 'snow': [2480 - ALT, 2760 - ALT], 'top': ['Passo del San Gottardo', '%d m' % round(hts[top] + ALT)], 'sounds': sounds, 'surface': surface,
           'credit': 'Route © OpenStreetMap contributors. Heights: swisstopo swissALTI3D.',
           'dem': base64.b64encode(dem).decode()}
 open('assets/gotthard.js', 'w').write('window.RIDE_COURSES = window.RIDE_COURSES || {};\nwindow.RIDE_COURSES.gotthard = ' + json.dumps(course) + ';\n')

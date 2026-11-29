@@ -7,7 +7,7 @@ Live: https://golden-hour-ride.space.fast/ · Leckhampton loop: https://golden-h
 ## What's in it
 
 - The Four Seasons: a 5.2 km country lane through an avenue of trees, past a lake, a wheat field, a flower meadow, a field of rape and a lone tree on a hill. Each lap moves on one season: the leaves turn and fall, snow settles, blossom comes, then summer. The weather follows the year (a spring shower, autumn mist, the first snow), and so does the sound. Choose it under the course button; the season buttons in Settings choose where in the year the ride begins. It keeps its own lap times, ghost and ride log.
-- Three more courses: an invented mountain valley, a real 11.9 km Leckhampton loop built from Environment Agency lidar, dressed as the 19th-century hill (sheep, hay stooks, quarry smoke), and the Gotthard Pass: the Tremola's hairpins from just above Airolo to the top of the pass, 12.4 km and 917 m up, built from swisstopo's 2 m terrain model, with the lakes at the top, scree, old snow on the peaks and pines low down. It takes about an hour at 220 W. You ride on the right, and the pass is ridden one way: over the top, the lap ends and the ride begins again at the foot.
+- Three more courses: an invented mountain valley, a real 11.9 km Leckhampton loop built from Environment Agency lidar, dressed as the 19th-century hill (sheep, hay stooks, quarry smoke), and the Gotthard Pass: the Tremola's hairpins from just above Airolo to the top of the pass, 12.4 km and 917 m up, built from swisstopo's 2 m terrain model, with the lakes at the top, scree, old snow on the peaks and pines low down. The road is paved as OpenStreetMap maps it: granite setts laid in arcs for most of the hairpins (7.1 km of the climb), tarmac lower down and by the hospice. It takes about an hour at 220 W. You ride on the right, and the pass is ridden one way: over the top, the lap ends and the ride begins again at the foot.
 - Four looks: Golden, Overcast, Rain and Mist. Buttons at the top, keys 1–4, or by voice.
 - Skip forward and back 250 m with the arrow keys.
 - Hide everything on screen for a clean view: the Hide info button, the H key, or say "hide". Press H, click, or say "show" to bring it back.
@@ -32,7 +32,7 @@ Then open http://localhost:8791/.
 ## Layout
 
 - `index.html` – the whole ride.
-- `assets/` – textures, course data, and the sounds in `assets/sound/`. `textures.js` is an embedded copy of the textures, used only when the page is opened straight from disk.
+- `assets/` – textures, course data, and the sounds in `assets/sound/`. `textures.js` is an embedded copy of the textures, used only when the page is opened straight from disk (it leaves out the Gotthard setts, so opened that way the Tremola is tarmac throughout).
 - `tools/` – scripts that build the Leckhampton and Gotthard course data (`build_gotthard.py` runs with Python 3.10 or later and caches its downloads in `tools/.cache/`).
 - `remote/` – the phone gear shifter: the phone page, the laptop script and a small relay on Spacefast's Zero runtime. See `remote/README.md`.
 - `deploy.sh` – builds the published site from the ride plus `remote/`, and publishes it to Spacefast.

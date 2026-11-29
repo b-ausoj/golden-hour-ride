@@ -303,7 +303,7 @@ let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = 'Building ' + document.querySelector(`#places [data-p="${COURSE}"]`).textContent + '…';
   const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const DATA = 4;          // bump when the course files change, so browsers don't reuse an old copy
+  const DATA = 5;          // bump when the course files change, so browsers don't reuse an old copy
   await addScript(`assets/${COURSE}.js?v=${DATA}`);
   await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
   real = window.RIDE_COURSES[COURSE];
@@ -867,22 +867,39 @@ if (ALPINE || PEAKS) {                                      // the glacier lake:
 
 /* ---------- road ---------- */
 const TILES = Math.round(LEN / 12);
-function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
+// keep(i), if given, says whether the stretch from P[i] to the next point belongs to this strip
+function strip(offA, dyA, offB, dyB, uA, uB, vTiles, keep) {
   const M = ONEWAY ? N - 1 : N;          // a one-way road has two ends; a loop closes on itself
-  const pos = new Float32Array((M + 1) * 6), uv = new Float32Array((M + 1) * 4), idx = new Uint32Array(M * 6);
+  const pos = new Float32Array((M + 1) * 6), uv = new Float32Array((M + 1) * 4), idx = [];
   for (let i = 0; i <= M; i++) {
     const j = i % N, p = P[j], r = R[j];
     pos.set([p.x + r.x * offA, p.y + dyA, p.z + r.z * offA, p.x + r.x * offB, p.y + dyB, p.z + r.z * offB], i * 6);
     uv.set([uA, i / N * vTiles, uB, i / N * vTiles], i * 4);
-    if (i < M) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
+    if (i < M && (!keep || keep(j))) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setIndex(new THREE.BufferAttribute(Uint32Array.from(idx), 1));
   g.computeVertexNormals();
   return g;
 }
+// What the road is paved with at each P[i]: 0 tarmac, 1 granite setts. A course gives its surface as runs starting at a control point.
+const SETT_COURSE = !!(real && real.surface && real.surface.some(r => r[1] === 'sett'));
+// Photo-scanned small setts laid in segmental arcs (Poly Haven "Patterned Cobblestone", CC0, 2.5 m square), the way the Tremola is paved.
+// Without them (a page opened straight from disk can't read them) the whole road is tarmac.
+const [imgSett, imgSettN, imgSettA] = SETT_COURSE ? (await Promise.all(['patterned_cobblestone_diff_2k', 'patterned_cobblestone_nor_gl_2k', 'patterned_cobblestone_arm_2k']
+  .map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null) : [];
+const surfAt = new Uint8Array(N);
+if (imgSett && imgSettN && imgSettA) {
+  const runs = real.surface, n = ctrl.length - (ONEWAY ? 1 : 0);
+  for (let i = 0, r = 0; i < N; i++) {
+    const k = curve.getUtoTmapping(i / N) * n;                   // P[i] as a position among the control points
+    while (r + 1 < runs.length && runs[r + 1][0] <= k) r++;
+    surfAt[i] = runs[r][1] === 'sett' ? 1 : 0;
+  }
+}
+st0.sett = Math.round(surfAt.reduce((a, b) => a + b, 0) * LEN / N);
 function asphaltTex() {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
@@ -942,12 +959,12 @@ function wetTex() {   // roughness: mostly damp, with glassy standing water in t
 }
 const asphaltMap = asphaltTex();
 const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);
-const road = new THREE.Mesh(strip(-3.5, 0, 3.5, 0, 0, 1, TILES),
+const road = new THREE.Mesh(strip(-3.5, 0, 3.5, 0, 0, 1, TILES, i => !surfAt[i]),
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
 const roadGrey = { value: 0 };
-road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
+function roadFx(s) {      // rain rings: each small cell of road gets a ripple that spreads and fades
   s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uRoadGrey = roadGrey;
   s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
   s.fragmentShader = `uniform float uTime, uRain, uRoadGrey; varying vec3 vWp;
@@ -965,7 +982,57 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
     }`).replace('#include <tonemapping_fragment>', `{ vec3 c = gl_FragColor.rgb; float bl = clamp((c.b - max(c.r, c.g)) / max(c.b, 1e-4) * 4., 0., 1.);   // tarmac in shade picks up the blue of the sky: pull it back to grey
       gl_FragColor.rgb = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.0, 1.0, 1.06), bl * uRoadGrey); }
     #include <tonemapping_fragment>`);
-};
+}
+road.material.onBeforeCompile = roadFx;
+const roads = [road.material];        // every road surface, for the weather to wet
+
+// Granite setts. The scan's dark, mixed stones are recoloured to the pale grey Gotthard granite, and its dark joints are
+// filled with grit, as on the Tremola; only the deepest cracks stay dark.
+function settTex() {
+  const S = imgSett.width, [c, g] = canvas2d(S, S), [, ga] = canvas2d(S, S);
+  g.drawImage(imgSett, 0, 0); ga.drawImage(imgSettA, 0, 0);
+  const im = g.getImageData(0, 0, S, S), d = im.data, ao = ga.getImageData(0, 0, S, S).data;
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, GRIT = [112, 108, 100], TINT = [-6, 2, -2];
+  for (let i = 0; i < d.length; i += 4) {
+    const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const stone = ss(150, 210, ao[i]), grit = 0.6 * ss(105, 165, ao[i]);                    // AO marks the joints
+    const k = 138 * (1 + (l / 80 - 1) * 0.7);                                                // the stones' own light and dark, a little evened out
+    for (let ch = 0; ch < 3; ch++) {
+      const v = d[i + ch], joint = v * 1.35 + (GRIT[ch] * (0.8 + l / 400) - v * 1.35) * grit;
+      d[i + ch] = joint + (k + (v - l) * 0.12 + TINT[ch] - joint) * stone;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+  return t;
+}
+if (st0.sett) {
+  const SETT_M = 2.5, maps = [settTex(), imgTex(imgSettN), imgTex(imgSettA)];
+  for (const t of maps) t.repeat.set(7 / SETT_M, 1);
+  // Each stretch of setts gets its own vertices, with v counted from a whole tile, so the texture stays sharp kilometres from the start.
+  const g = strip(-3.5, 0, 3.5, 0, 0, 1, LEN / SETT_M, i => surfAt[i]).toNonIndexed(), uv = g.attributes.uv;
+  for (let t = 0; t < uv.count; t += 3) { const b = Math.floor(Math.min(uv.getY(t), uv.getY(t + 1), uv.getY(t + 2))); for (let k = t; k < t + 3; k++) uv.setY(k, uv.getY(k) - b); }
+  const mat = new THREE.MeshStandardMaterial({ map: maps[0], normalMap: maps[1], normalScale: new THREE.Vector2(1.3, 1.3), aoMap: maps[2], aoMapIntensity: 0.7, roughnessMap: maps[2], roughness: 1, metalness: 0, envMapIntensity: 1 });
+  mat.onBeforeCompile = s => {
+    roadFx(s);
+    s.vertexShader = 'varying float vRu;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRu = uv.x;');
+    s.fragmentShader = `varying float vRu;
+      float stH(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float stN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(stH(i), stH(i + vec2(1, 0)), f.x), mix(stH(i + vec2(0, 1)), stH(i + vec2(1, 1)), f.x), f.y); }
+      ` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float stJ = 1. - smoothstep(0.55, 0.8, texture2D(aoMap, vAoMapUv).r);                        // 1 in a joint
+      float stE = smoothstep(0.36, 0.48, abs(vRu - 0.5));                                           // the edges, where the wheels never go
+      float stT = exp(-pow((abs(vRu - 0.5) - 0.2) / 0.07, 2.));                                       // the wheel tracks
+      float stM = stN(vWp.xz * 0.11) * 0.6 + stN(vWp.xz * 0.43 + 7.) * 0.4;                            // big patches the tile can't show, so it doesn't look repeated
+      diffuseColor.rgb *= (0.86 + 0.26 * stM) * mix(vec3(1.), vec3(1.03, 1.0, 0.95), stN(vWp.xz * 0.07 + 3.)) * (1. - 0.1 * stE);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.075, 0.025), stJ * smoothstep(0.35, 0.75, stN(vWp.xz * 1.3) * (0.4 + 0.8 * stE)));   // grass in the joints, most of it at the edges
+      diffuseColor.rgb *= 1. - 0.08 * stT * (1. - stJ);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor *= 1. - 0.22 * stT * (1. - stJ);');      // the stones in the wheel tracks are worn smooth
+  };
+  const setts = new THREE.Mesh(g, mat); setts.receiveShadow = true; scene.add(setts); roads.push(mat);
+}
 
 function shoulderTex() {
   const [c, g] = canvas2d(512, 512);
@@ -2340,7 +2407,7 @@ function stepWeather(dt) {
   terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
-  road.material.roughness = wx.rough; road.material.color.setScalar(wx.tint);     // wet tarmac: darker and glossier
+  for (const m of roads) { m.roughness = wx.rough; m.color.setScalar(wx.tint); }     // a wet road: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 document.querySelectorAll('#wx button').forEach(b => b.addEventListener('click', () => setWeather(b.dataset.w)));
