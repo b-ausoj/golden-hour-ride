@@ -104,11 +104,14 @@
   #log td:last-child { text-align: right; }
   #log .muted { opacity: .65; }
   #log button { margin-top: 12px; font: inherit; font-size: 11px; color: #fff; background: none; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
-  body.clean #hud, body.clean #ctl, body.clean #place, body.clean #menu, body.clean #devices, body.clean #toast, body.clean #help, body.clean #log, body.clean #credit, body.clean #lapbar, body.clean #lapsay { display: none; }
+  body.clean #hud, body.clean #ctl, body.clean #place, body.clean #menu, body.clean #devices, body.clean #toast, body.clean #help, body.clean #log, body.clean #credit, body.clean #map, body.clean #lapbar, body.clean #lapsay { display: none; }
   body.clean { cursor: none; }
   body.nocursor, body.nocursor * { cursor: none !important; }      /* riding, and the mouse left alone for a few seconds */
   #fade { position: fixed; inset: 0; background: #0b0a09; opacity: 0; pointer-events: none; }
-  #credit { position: fixed; right: 14px; bottom: 10px; font-size: 10px; letter-spacing: .04em; opacity: .7; text-shadow: 0 1px 6px rgba(0,0,0,.7); max-width: 46vw; text-align: right; }
+  /* bottom right: the map of the course, with the data credits under it */
+  #corner { position: fixed; right: 14px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+  #map { pointer-events: auto; cursor: pointer; border-radius: 12px; background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.25); backdrop-filter: blur(6px); }
+  #credit { font-size: 10px; letter-spacing: .04em; opacity: .7; text-shadow: 0 1px 6px rgba(0,0,0,.7); max-width: 46vw; text-align: right; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -219,7 +222,7 @@
   <div class="acts"><button id="resume">Keep riding</button><button id="again">New ride</button></div>
   <div class="acts" style="margin-top:8px"><button id="tcx" title="Saves a .tcx file of this ride. Upload it at strava.com/upload/select, or to Garmin Connect, TrainingPeaks and others.">Download for Strava</button></div>
 </div>
-<div id="credit"></div>
+<div id="corner"><canvas id="map" title="The course, north up. Click the road to ride from there." aria-label="Course map: click the road to ride from there"></canvas><div id="credit"></div></div>
 <div id="fade"></div>
 <div id="loading">Building the valley…</div>
 
@@ -3794,6 +3797,58 @@ st.lapResult = () => lap.done.length ? `Lap${lap.done.length > 1 ? 's' : ''}: ${
 st.laps = () => ({ done: lap.done.slice(-8).map(t => Math.round(t)), best: bestLap ? Math.round(bestLap.t) : 0 });   // for the phone's summary
 st.lap = lap; st.setLapTarget = setLapTarget; st.levelTable = levelTable;                // for testing
 
+/* ---------- the map: the course from above, north up. Click the road to ride from there (a lap with a jump in it does not count). ---------- */
+const map = (() => {
+  // the stretch you can ride: a one-way course from its start to its finish, a loop all the way round
+  const i0 = ONEWAY ? Math.floor(START / LEN * N) : 0, i1 = ONEWAY ? Math.min(N - 1, Math.ceil(FINISH / LEN * N)) : N;
+  const idx = []; for (let i = i0; i < i1; i++) idx.push(i % N);
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for (const i of idx) { x0 = Math.min(x0, P[i].x); x1 = Math.max(x1, P[i].x); z0 = Math.min(z0, P[i].z); z1 = Math.max(z1, P[i].z); }
+  const W = innerWidth < 700 ? 140 : 200, PAD = 12, TOP = 24;          // the strip along the top is for the distance
+  const H = Math.round(TOP + PAD + Math.max(W * 0.5, Math.min(W * 1.0, (W - 2 * PAD) * (z1 - z0) / (x1 - x0))));
+  const k = Math.min((W - 2 * PAD) / (x1 - x0), (H - TOP - PAD) / (z1 - z0)), ox = (W - (x1 - x0) * k) / 2, oz = TOP + (H - TOP - PAD - (z1 - z0) * k) / 2;
+  const px = x => ox + (x - x0) * k, pz = z => oz + (z - z0) * k;
+  const cv = $('map'), dpr = Math.min(2, devicePixelRatio || 1), g = cv.getContext('2d');
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const road = document.createElement('canvas'); road.width = cv.width; road.height = cv.height;
+  { const r = road.getContext('2d'); r.scale(dpr, dpr); r.lineJoin = r.lineCap = 'round';
+    r.beginPath(); idx.forEach((i, n) => n ? r.lineTo(px(P[i].x), pz(P[i].z)) : r.moveTo(px(P[i].x), pz(P[i].z))); if (!ONEWAY) r.closePath();
+    r.strokeStyle = 'rgba(0,0,0,.45)'; r.lineWidth = 5; r.stroke(); r.strokeStyle = 'rgba(255,255,255,.85)'; r.lineWidth = 2; r.stroke();
+    const a = P[Math.floor(START / LEN * N) % N], b = P[idx[idx.length - 1]];
+    r.fillStyle = '#fff'; r.beginPath(); r.arc(px(a.x), pz(a.z), 3, 0, 7); r.fill();                         // the start
+    if (ONEWAY) { r.fillStyle = '#ffcf8f'; r.beginPath(); r.arc(px(b.x), pz(b.z), 3.5, 0, 7); r.fill(); }   // the top
+  }
+  const lapAt = s => ONEWAY ? s - START : ((s - START) % LEN + LEN) % LEN;    // metres into the lap
+  let hover = -1;
+  const dot = (p, r, fill, ring) => { g.beginPath(); g.arc(px(p.x), pz(p.z), r, 0, 7); g.fillStyle = fill; g.fill(); if (ring) { g.lineWidth = 2; g.strokeStyle = ring; g.stroke(); } };
+  const draw = () => {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(road, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ghost.on) dot(ghost.pose.p, 3.5, 'rgba(255,255,255,.55)');
+    if (pacer.on) dot(pacer.pose.p, 3.5, '#ffb347');
+    if (hover >= 0) dot(P[hover], 4.5, 'rgba(255,207,143,.5)', '#ffcf8f');
+    dot(pose.p, 4.5, '#fff', 'rgba(0,0,0,.55)');
+    const label = hover >= 0 ? `Ride from ${(lapAt(hover * LEN / N) / 1000).toFixed(1)} km` : `${(lapAt(st.s) / 1000).toFixed(1)} of ${(LAPLEN / 1000).toFixed(1)} km`;
+    g.font = '600 10px Helvetica, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.6)';
+    g.strokeText(label, 8, 7); g.fillStyle = hover >= 0 ? '#ffcf8f' : 'rgba(255,255,255,.85)'; g.fillText(label, 8, 7);
+  };
+  // the riding road nearest a point on the map, or -1 if the pointer is not near the road
+  const pick = e => {
+    const b = cv.getBoundingClientRect(), x = x0 + (e.clientX - b.left - ox) / k, z = z0 + (e.clientY - b.top - oz) / k;
+    let best = -1, bd = (14 / k) ** 2;
+    for (const i of idx) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; best = i; } }
+    return best;
+  };
+  cv.addEventListener('pointermove', e => { hover = pick(e); cv.style.cursor = hover >= 0 ? 'pointer' : 'default'; draw(); });
+  cv.addEventListener('pointerleave', () => { hover = -1; draw(); });
+  cv.addEventListener('click', e => {
+    e.stopPropagation(); const i = pick(e); if (i < 0) return;
+    st.s = rideS(Math.min(i * LEN / N, ONEWAY ? FINISH - 1 : LEN)); st.lapVoid();
+    toast(`Riding from ${(lapAt(st.s) / 1000).toFixed(1)} km`); hover = -1; draw();
+  });
+  return { draw };
+})();
+st.map = map;
+
 const SCENE_PLAN = SEASON ? [['golden', 1e9]] : ALPINE ? [['alpine', 260], ['snow', 200], ['alpine', 180], ['mist', 70], ['golden', 110]] : XMAS ? [['snow', 280], ['mist', 100], ['snow', 180], ['golden', 95]] : [['golden', 200], ['mist', 110], ['rain', 130], ['overcast', 70], ['golden', 90]];
 // the first time someone opens the ride in this browser, Devices opens by itself as the "get ready" step
 try { if (SCENERY === null && !localStorage.getItem('golden-hour-ride-welcomed')) { localStorage.setItem('golden-hour-ride-welcomed', '1'); setDevices(true); } } catch {}
@@ -3886,7 +3941,7 @@ function tick() {
   huT -= dt;
   if (huT <= 0) {
     huT = 0.25;
-    drawHeadUnit(st.v * 3.6, st.power);
+    drawHeadUnit(st.v * 3.6, st.power); map.draw();
     $('h-pw').textContent = st.power.toFixed(0);
     $('h-sp').textContent = (st.v * 3.6).toFixed(1);
     $('h-gr').textContent = (grade >= 0 ? '+' : '') + grade.toFixed(1);
