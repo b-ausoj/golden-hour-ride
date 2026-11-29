@@ -319,6 +319,26 @@ if (COURSE !== 'valley') {
   $('credit').textContent = real.credit + ' ' + real.osm.credit;
 }
 const PEAKS = !!real && real.look === 'alps';      // a real mountain road: pines, bare rock and old snow, in place of English fields
+// A real pass can bring its ground from survey data (tools/build_gotthard_ortho.py): the colour from aerial photos, and the fine
+// relief and the turf-or-rock the 10 m mesh can't carry. Without them (or opened from disk) the ground is drawn as before.
+const GROUND = await (async () => {
+  if (!PEAKS) return null;
+  const [o, r, t] = (await Promise.all([`${COURSE}_ortho.jpg?v=2`, `${COURSE}_relief.jpg?v=2`, 'alpine_grass.png'].map(n => loadImg(`assets/${n}`).catch(() => null)))).map(i => i && readable(i) ? i : null);
+  if (!o || !r) return null;
+  const W = 2048, px = img => { const [, g] = canvas2d(W, W); g.drawImage(img, 0, 0, W, W); return g.getImageData(0, 0, W, W).data; }, po = px(o), pr = px(r);
+  const tex = (img, srgb) => { const t = new THREE.Texture(img); t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t; };
+  let tuft = null;            // a tussock of scanned blades (tools/build_alpine_grass.py), and its average colour, for the tufts on the verges
+  if (t) { const [, g] = canvas2d(128, 128); g.drawImage(t, 0, 0, 128, 128); const d = g.getImageData(0, 0, 128, 128).data, m = [0, 0, 0]; let w = 0;
+    for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; w += a; for (let c = 0; c < 3; c++) m[c] += a * (d[i + c] / 255) ** 2.2; }
+    tuft = { tex: imgTex(t, true), mean: m.map(v => v / w) }; }
+  return { ortho: tex(o, true), relief: tex(r), tuft,
+    look: (x, z) => {         // the ground's colour here as the terrain shader draws it (less its grain), and turf (1) or rock (0)
+      const [cr, cg, cb, turf] = GROUND.at(x, z), l = (cr + cg + cb) / 3, k = Math.pow(l, 0.2) * 0.8;
+      return [Math.max(0, l + (cr - l) * 1.2) * k, Math.max(0, l + (cg - l) * 1.2) * k, Math.max(0, l + (cb - l) * 1.2) * k, turf]; },
+    at: (x, z) => { const i = (Math.min(W - 1, Math.max(0, Math.floor((z / real.size + 0.5) * W))) * W + Math.min(W - 1, Math.max(0, Math.floor((x / real.size + 0.5) * W)))) * 4;      // linear colour, and turf (1) or rock (0)
+      return [(po[i] / 255) ** 2.2, (po[i + 1] / 255) ** 2.2, (po[i + 2] / 255) ** 2.2, pr[i + 2] / 255]; } };
+})();
+if (GROUND) $('credit').textContent += ' Aerial photos: swisstopo SWISSIMAGE.';
 
 /* ---------- sky, sun, haze ---------- */
 // ?theme=christmas: the same valley under snow at dusk, with lights in the trees and a few chalets
@@ -705,7 +725,8 @@ tGeo.computeVertexNormals();
       rk = Math.max(smooth(0.9, 0.7, ny), smooth(0.35, 0.8, scree[k] + (fbm(x / 26 + 5, z / 26 + 9, 3) - 0.5) * 0.9) * 0.9);
       sn = smooth(0.48, 0.58, fbm(x / 60 + 63, z / 60 + 41, 3)) * smooth(0.55, 0.8, ny) * smooth(s0 - 250, s0, h) * 1.15;
     }
-    col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
+    if (GROUND) col.copy(white);                            // the photos carry the colour, and the shade of the gullies
+    else col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
     if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
     tCol.set([col.r, col.g, col.b], k * 3); tMix.set([rk, sn], k * 2);
   }
@@ -716,7 +737,7 @@ tGeo.computeVertexNormals();
   for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
     const k = iz * TW + ix, x = tPos[k * 3], h = H[k], z = tPos[k * 3 + 2];
     const around = H[iz * TW + Math.max(ix - 1, 0)] + H[iz * TW + Math.min(ix + 1, TG)] + H[Math.max(iz - 1, 0) * TW + ix] + H[Math.min(iz + 1, TG) * TW + ix];
-    const cav = Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
+    const cav = GROUND ? 1 : Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
     tCol[k * 3] *= cav; tCol[k * 3 + 1] *= cav; tCol[k * 3 + 2] *= cav;
     let lit = 1, far = smooth(450, 650, Math.hypot(x, z));
     if (real || ALPINE) { const nr = nearRoad(x, z); far = smooth(120, 220, nr ? nr.d : 999); }       // on a real course the road goes everywhere: bake wherever the live shadows can't reach
@@ -742,11 +763,19 @@ function speckleTex(size, base, spread, count) {
   return t;
 }
 const rockMap = imgTex(imgRock, true);
+if (GROUND) {        // the scans' average brightness, so that as grain they lighten and darken the photos' colour but don't shift it
+  const lum = img => { const [, g] = canvas2d(64, 64); g.drawImage(img, 0, 0, 64, 64); const d = g.getImageData(0, 0, 64, 64).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += ((d[i] / 255) ** 2.2 + (d[i + 1] / 255) ** 2.2 + (d[i + 2] / 255) ** 2.2) / 3; return a / (d.length / 4); };
+  GROUND.grassLum = lum(imgGrass); GROUND.rockLum = lum(imgRock);
+}
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
 terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the steeps, snow up high; a second, larger sample hides the tiling
   s.uniforms.uRock = { value: rockMap }; s.uniforms.uSunAmt = uSunAmt;
+  if (GROUND) { s.uniforms.uOrtho = { value: GROUND.ortho }; s.uniforms.uRelief = { value: GROUND.relief }; }
   s.vertexShader = 'attribute vec2 aMix; attribute float aShade; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMix = aMix; vShade = aShade; vTP = position; vTN = normal;');
-  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + s.fragmentShader.replace('#include <map_fragment>', `
+  if (GROUND) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    { vec2 dg = (texture2D(uRelief, vTP.xz / ${TS.toFixed(1)} + 0.5).rg - 0.5) / 0.3;         // the 2 m survey's crags and gullies, on the 10 m mesh
+      normal = normalize(normal + (viewMatrix * vec4(-dg.x, 0., -dg.y, 0.)).xyz); }`);
+  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (GROUND ? 'uniform sampler2D uOrtho, uRelief;\n' : '') + s.fragmentShader.replace('#include <map_fragment>', `
     vec3 gc = mix(texture2D(map, vMapUv).rgb, texture2D(map, vMapUv * 0.137).rgb, 0.15);
     gc = mix(gc, vec3(gc.g * 0.6, gc.g * 1.05, gc.g * 0.35), 0.4);                       // lean the bare ground toward the grass colour, so the meadow's edge doesn't show
     vec3 r1 = texture2D(uRock, vMapUv * 0.3).rgb, r2 = texture2D(uRock, vMapUv * 0.041).rgb, r3 = texture2D(uRock, vMapUv * 0.009).rgb;
@@ -767,6 +796,20 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
       float ss = smoothstep(0.14, 0.4, tn.y + (m2 - 0.3) * 0.7 + (dot(t1, vec3(0.333)) - 0.3) * 0.3);
       snowAmt = max(sh * ss, snowAmt * step(tn.y, 2.));
       rockAmt = max(rockAmt, smoothstep(0.78, 0.6, tn.y + (m2 - 0.33) * 0.4));
+      ${GROUND ? `{                                        // the ground's colour from the aerial photos; the scans give it grain, more of it close by
+        vec2 gu = vTP.xz / ${TS.toFixed(1)} + 0.5;
+        vec3 oc = texture2D(uOrtho, gu).rgb, ob = texture2D(uOrtho, gu, 4.).rgb;
+        float turf = smoothstep(0.3, 0.7, texture2D(uRelief, gu).b + (l2 - 0.3) * 0.8), steep = smoothstep(0.72, 0.5, tn.y);
+        float gd = dot(texture2D(map, vMapUv).rgb, vec3(0.333)) / ${GROUND.grassLum.toFixed(4)};
+        float rd = dot(mix(t1, t2, 0.4), vec3(0.333)) / ${GROUND.rockLum.toFixed(4)} * mix(0.6, 1.05, smoothstep(0.16, 0.36, dot(t1, vec3(0.333)) * 0.5 + m2 * 0.5));
+        vec3 base = mix(oc, vec3(dot(ob, vec3(0.333))) * vec3(1.02, 1.0, 0.96), steep * 0.8);             // a cliff is a smear in a photo taken from above
+        base = mix(base, vec3(0.11, 0.11, 0.105), (1. - smoothstep(0.012, 0.05, dot(base, vec3(0.333)))) * 0.7 * (1. - turf));      // the bare rock the photos' deep shadows hide
+        float bl = dot(base, vec3(0.333));
+        base = max(vec3(0.), mix(vec3(bl), base, 1.2)) * pow(bl, 0.2) * 0.8;          // the photos are toned for the eye: give back the depth of the colours
+        float near = 1. - smoothstep(30., 700., distance(vTP, cameraPosition));
+        base *= pow(mix(rd, gd, turf * (1. - steep)), 1.4 * (0.35 + 0.65 * near));
+        gc = rc = base; rockAmt = 0.;
+      }` : ''}
     }` : ''}
     diffuseColor.rgb *= mix(mix(gc, rc, rockAmt), ${XMAS ? 'vec3(0.66, 0.70, 0.78)' : 'vec3(0.92)'}, snowAmt) * mix(1., vShade, uSunAmt);`);
 };
@@ -851,14 +894,19 @@ if (ALPINE || PEAKS) {                                      // the glacier lake:
   const bg = new THREE.IcosahedronGeometry(1, 1), bp = bg.attributes.position;
   for (let i = 0; i < bp.count; i++) { const k = 0.72 + 0.5 * fbm(bp.getX(i) * 1.7 + 3, bp.getY(i) * 1.7 + bp.getZ(i) * 2.3, 2); bp.setXYZ(i, bp.getX(i) * k, bp.getY(i) * k * 0.75, bp.getZ(i) * k); }
   bg.computeVertexNormals();
-  const NB = 1500, rocks = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ map: rockMap, color: 0xe4e8f0, roughness: 1, flatShading: true }), NB);
+  const NB = 1500, rocks = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ map: rockMap, color: 0xe4e8f0, roughness: 1, flatShading: true }), NB), bc = new THREE.Color();
+  const granite = GROUND && (() => { const [, g] = canvas2d(32, 32); g.drawImage(imgRock, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data, m = [0, 0, 0];      // the scan's brown, turned to the pale grey of the Gotthard granite
+    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) m[c] += (d[i + c] / 255) ** 2.2 / 1024;
+    return [0.2, 0.195, 0.18].map((v, c) => v / m[c]); })();
+  if (granite) rocks.material.color.set(0xffffff);
   const bq = new THREE.Quaternion(), be = new THREE.Euler(), bs3 = new V3(), bps = new V3(); let bn = 0;
   for (let t = 0; t < 40000 && bn < NB; t++) {
     const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, d = 7 + Math.pow(rnd(), 1.7) * 150, x = P[i].x + R[i].x * d * sd, z = P[i].z + R[i].z * d * sd;
     const nr = nearRoad(x, z); if (!nr || nr.d < 6.5) continue;
-    if (fbm(x / 55 + 11, z / 55 + 29, 3) < (PEAKS && real.rock(x, z) ? 0.38 : 0.5)) continue;                 // in drifts, not evenly; thickest on the mapped scree
+    if (GROUND ? rnd() < GROUND.at(x, z)[3] * 0.85 : fbm(x / 55 + 11, z / 55 + 29, 3) < (PEAKS && real.rock(x, z) ? 0.38 : 0.5)) continue;     // in drifts, not evenly; thickest on the scree
     const y = meshH(x, z); if (ALPINE ? y < 46 : lakeAt(x, z) || real.wood(x, z)) continue;
     const sz = 0.25 + Math.pow(rnd(), 3) * 2.6;
+    if (granite) { const v = 0.75 + rnd() * 0.4; rocks.setColorAt(bn, bc.setRGB(granite[0] * v, granite[1] * v, granite[2] * v, THREE.LinearSRGBColorSpace)); }
     rocks.setMatrixAt(bn++, pm.compose(bps.set(x, y + sz * 0.12, z), bq.setFromEuler(be.set(rnd() * 0.5, rnd() * 6.28, rnd() * 0.5)), bs3.set(sz * (0.8 + rnd() * 0.5), sz * (0.6 + rnd() * 0.4), sz * (0.8 + rnd() * 0.5))));
   }
   snowify(rocks.material, 'ground');
@@ -1076,7 +1124,7 @@ const tuftGeo = (() => {
   for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);    // light it like the ground it grows from
   return g;
 })();
-const grassMat = new THREE.MeshStandardMaterial({ map: grassTex(), alphaTest: 0.45, roughness: 1 });
+const grassMat = GROUND?.tuft ? new THREE.MeshStandardMaterial({ map: GROUND.tuft.tex, alphaTest: 0.3, roughness: 1 }) : new THREE.MeshStandardMaterial({ map: grassTex(), alphaTest: 0.45, roughness: 1 });
 grassMat.onBeforeCompile = s => {
   s.uniforms.uTime = uTime;
   s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -1129,8 +1177,16 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
       if (d < 6.8) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - 3.5) / 3.3);
       const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1), onRoad = PEAKS && nearRoad(x, z).d < 3.7;
       ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5); if (onRoad) sc.setScalar(0);
+      if (GROUND?.tuft) {       // mountain turf: knee-high at most, coloured like the ground it grows from, and sparse where the photos show rock
+        const [gr, gg, gb, turf] = GROUND.look(x, z), m = GROUND.tuft.mean, v = 0.8 + rnd() * 0.4, lr = (gr + gg + gb) / (m[0] + m[1] + m[2]);
+        const tn = c => Math.min(3, (lr + ([gr, gg, gb][c] / m[c] - lr) * 0.85) * v * [0.97, 1.04, 0.85][c]);     // the ground's brightness and most of its colour, leaning to leaf green against the blue of the sky's light
+        col.setRGB(tn(0), tn(1), tn(2), THREE.LinearSRGBColorSpace);
+        const h = 0.22 + Math.pow(rnd(), 1.5) * 0.4 + (d > 5 ? rnd() * 0.12 : 0);
+        sc.set(h * (0.9 + rnd() * 0.5), h, h * (0.9 + rnd() * 0.5)); if (onRoad || rnd() > turf * 1.4) sc.setScalar(0);
+      } else if (ALPINE) col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25);
+      else col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
-      mesh.setColorAt(k, ALPINE ? col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25) : col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
+      mesh.setColorAt(k, col);
     }
     mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh);
     const subs = scats.map(scat => {                      // the season on the ground: flowers in the grass, then fallen leaves
@@ -1245,7 +1301,9 @@ if (real && !PEAKS) {
   for (let i = 0; i < COUNT; i++) {
     inst.set([rnd() * S, rnd() * S, rnd() * 6.283, 0.6 + rnd() * 0.6], i * 4);
     tall[i] = 0.3 + rnd() * 0.6;
-    col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25); tint.set([col.r, col.g, col.b], i * 3);
+    if (GROUND?.tuft) col.setScalar(1.05 + rnd() * 0.3);          // a tuft's shaded root makes it darker than the ground it stands on: lift it to match
+    else col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25);
+    tint.set([col.r, col.g, col.b], i * 3);
   }
   const geo = new THREE.InstancedBufferGeometry();
   geo.index = tuftGeo.index;
@@ -1257,7 +1315,9 @@ if (real && !PEAKS) {
   const mat = new THREE.MeshStandardMaterial({ map: grassMat.map, alphaTest: 0.45, roughness: 1, vertexColors: true });
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uTime, uField: { value: field }, uMeadowC: uMeadow, uFeat: { value: feat }, uFdYear: uYear, uFdFlow: uFlowers });
-    s.vertexShader = 'uniform float uTime, uFdYear, uFdFlow; uniform vec2 uMeadowC; uniform sampler2D uField, uFeat; attribute vec4 aInst; attribute float aTall; float fdTall = 1.; varying vec4 vFdC;\n' + s.vertexShader
+    const TURF = !!GROUND?.tuft;       // mountain turf: coloured from the aerial photos like the ground beneath, short, and only where the photos show it
+    if (TURF) Object.assign(s.uniforms, { uOrtho: { value: GROUND.ortho }, uRelief: { value: GROUND.relief } });
+    s.vertexShader = 'uniform float uTime, uFdYear, uFdFlow; uniform vec2 uMeadowC; uniform sampler2D uField, uFeat' + (TURF ? ', uOrtho, uRelief' : '') + '; attribute vec4 aInst; attribute float aTall; float fdTall = 1.; varying vec4 vFdC;\n' + s.vertexShader
       .replace('#include <color_vertex>', `
       vec2 wxz = mod(aInst.xy - uMeadowC, ${S.toFixed(1)}) - ${(S / 2).toFixed(1)} + uMeadowC;   // wrap around a point ahead of the rider
       vec2 gf = (wxz + ${(TS / 2).toFixed(1)}) / ${TC.toFixed(1)};
@@ -1266,7 +1326,12 @@ if (real && !PEAKS) {
       vec4 fa = texelFetch(uField, gi, 0), fb = texelFetch(uField, gi + ivec2(0, 1), 0), fc = texelFetch(uField, gi + ivec2(1, 1), 0), fd = texelFetch(uField, gi + ivec2(1, 0), 0);
       vec4 fl = gu.x + gu.y <= 1. ? fa + (fd - fa) * gu.x + (fb - fa) * gu.y : fc + (fb - fc) * (1. - gu.x) + (fd - fc) * (1. - gu.y);
       #include <color_vertex>
-      vColor.rgb *= mix(${ALPINE ? 'vec3(0.95, 0.9, 0.58), vec3(1.32, 1.02, 0.6)' : 'vec3(0.8, 0.95, 0.7), vec3(1.3, 1.15, 0.75)'}, fl.w) * 1.15;                 // same green-to-dry tint as the ground beneath
+      ${TURF ? `vec2 ou = wxz / ${TS.toFixed(1)} + 0.5; vec3 oc = textureLod(uOrtho, ou, 1.).rgb; float ol = dot(oc, vec3(0.333)), turf = textureLod(uRelief, ou, 1.).b;
+      vec3 tm = vec3(${GROUND.tuft.mean.map(v => v.toFixed(4)).join(', ')}), gl = max(vec3(0.), mix(vec3(ol), oc, 1.2)) * pow(ol, 0.2) * 0.8;        // as GROUND.look, and as the verge's tufts
+      float lr = (gl.r + gl.g + gl.b) / (tm.r + tm.g + tm.b);
+      vColor.rgb *= min(vec3(3.), (lr + (gl / tm - lr) * 0.85) * vec3(0.97, 1.04, 0.85));
+      fdTall = step(fract(aInst.w * 91.7 + aInst.z * 13.1), turf * 1.4) * 0.6;` : `
+      vColor.rgb *= mix(${ALPINE ? 'vec3(0.95, 0.9, 0.58), vec3(1.32, 1.02, 0.6)' : 'vec3(0.8, 0.95, 0.7), vec3(1.3, 1.15, 0.75)'}, fl.w) * 1.15;                 // same green-to-dry tint as the ground beneath`}
       vFdC = vec4(0.);
       ${SEASON ? `{ vec3 ea = texelFetch(uFeat, gi, 0).rgb, eb = texelFetch(uFeat, gi + ivec2(0, 1), 0).rgb, ec = texelFetch(uFeat, gi + ivec2(1, 1), 0).rgb, ed = texelFetch(uFeat, gi + ivec2(1, 0), 0).rgb;
         vec3 fe = gu.x + gu.y <= 1. ? ea + (ed - ea) * gu.x + (eb - ea) * gu.y : ec + (eb - ec) * (1. - gu.x) + (ed - ec) * (1. - gu.y);
@@ -1290,9 +1355,9 @@ if (real && !PEAKS) {
       .replace('#include <begin_vertex>', `
       vec2 dc = abs(wxz - uMeadowC);
       float keep = (1. - smoothstep(${(S * 0.36).toFixed(1)}, ${(S * 0.48).toFixed(1)}, max(dc.x, dc.y)))
-                 * smoothstep(12.5, 16.5, fl.y) * (1. - smoothstep(0.15, 0.5, fl.z));        // thin out far away, off the road, off the rock
+                 * smoothstep(12.5, 16.5, fl.y) * (${TURF ? '1.' : '1. - smoothstep(0.15, 0.5, fl.z)'});        // thin out far away, off the road, off the rock
       float cs = cos(aInst.z), sn = sin(aInst.z);
-      vec3 loc = vec3(position.x * aInst.w, position.y * aTall * fdTall${ALPINE ? ' * 0.8' : ''}, position.z * aInst.w);
+      vec3 loc = vec3(position.x * aInst.w${TURF ? ' * fdTall' : ''}, position.y * aTall * fdTall${ALPINE ? ' * 0.8' : ''}, position.z * aInst.w${TURF ? ' * fdTall' : ''});
       loc.xz = vec2(cs * loc.x - sn * loc.z, sn * loc.x + cs * loc.z);
       float wv = sin(uTime * 1.7 + wxz.x * 0.35 + wxz.y * 0.27) * 0.16 + sin(uTime * 3.3 + wxz.x * 1.3) * 0.05;
       loc.x += wv * uv.y; loc.z += wv * 0.6 * uv.y;
