@@ -884,8 +884,27 @@ if (SEASON) { const prev = terrainMat.onBeforeCompile;      // wheat: soil, gree
       }`);
   }; }
 seasTint(terrainMat); litterize(terrainMat, 'terrain'); snowify(terrainMat, 'ground');
-const terrain = new THREE.Mesh(tGeo, terrainMat);
-terrain.receiveShadow = true; terrain.castShadow = true;
+// The ground in tiles that share its vertices, so a tile out of sight, or beyond the reach of the shadows, is not drawn.
+const terrain = new THREE.Group();
+{
+  const TT = 8;
+  for (let tz = 0; tz < TT; tz++) for (let tx = 0; tx < TT; tx++) {
+    const i0 = Math.floor(tx * TG / TT), i1 = Math.floor((tx + 1) * TG / TT), j0 = Math.floor(tz * TG / TT), j1 = Math.floor((tz + 1) * TG / TT);
+    const idx = new Uint32Array((i1 - i0) * (j1 - j0) * 6); let q = 0, lo = 1e9, hi = -1e9;
+    for (let iz = j0; iz < j1; iz++) for (let ix = i0; ix < i1; ix++) {
+      const a = iz * TW + ix, b = a + TW, c = b + 1, d = a + 1;
+      idx[q++] = a; idx[q++] = b; idx[q++] = d; idx[q++] = b; idx[q++] = c; idx[q++] = d;
+    }
+    for (let iz = j0; iz <= j1; iz++) for (let ix = i0; ix <= i1; ix++) { const h = H[iz * TW + ix]; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    const g = new THREE.BufferGeometry();
+    for (const [n, a] of Object.entries(tGeo.attributes)) g.setAttribute(n, a);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.boundingBox = new THREE.Box3(new V3(-TS / 2 + i0 * TC, lo - 2, -TS / 2 + j0 * TC), new V3(-TS / 2 + i1 * TC, hi + 2, -TS / 2 + j1 * TC));
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = m.castShadow = true; terrain.add(m);
+  }
+  tGeo.setIndex(null);         // its triangles now live in the tiles
+}
 scene.add(terrain);
 if (SEASON) {                                               // the lake beside the lane: still water that holds the sky, and ice in winter
   const lp = [], li = [], NA = 100, NB2 = 30, vid = (a, b) => a * (NB2 + 1) + b, ev = [];
@@ -1693,6 +1712,7 @@ if (COTS) {
 }
 
 /* ---------- pines: a trunk plus whorls of needle cards ---------- */
+let pinesNear = null;          // keeps the full-detail pines round the rider up to date, given where the camera is
 {
   const [bc, bg] = imgFir ? canvas2d(imgFir.width, imgFir.height) : canvas2d(256, 256);
   if (imgFir) { bg.drawImage(imgFir, 0, 0); bg.scale(imgFir.width / 256, imgFir.height / 256); }      // the Christmas snow below is drawn on a 256 square
@@ -1737,23 +1757,27 @@ if (COTS) {
   // They draw on their own random numbers, so where the trees stand stays as it was.
   const vr = (() => { let v = 917; return () => (v = (v * 1664525 + 1013904223) >>> 0) / 4294967296; })(), R = imgFir ? vr : rnd;
   const VARIANTS = imgFir ? [[17, 1, 0], [19, 0.78, 0.05], [15, 1.08, 0.22]] : [[15, 1, 0]];
-  const pineGeos = VARIANTS.map(([K, wide, gaps]) => {
+  // Far away a tree is a few pixels across, so it is drawn with about a third of the cards, each larger to cover as much.
+  const lr = (() => { let v = 331; return () => (v = (v * 1664525 + 1013904223) >>> 0) / 4294967296; })();
+  const pineGeo = ([K, wide, gaps], far) => {
     pos = []; uv = []; nrm = []; idx = [];
+    const R2 = far ? lr : R; if (far) K = Math.max(5, Math.round(K * 0.42));
     for (let k = 0; k < K; k++) {
-      const t = k / (K - 1), y = 2.0 + t * 8.6, L = (2.9 * Math.pow(1 - t, 0.85) + 0.4) * wide, droop = 0.5 - t * 1.1, a0 = R() * 6.28, B = imgFir && t < 0.8 ? 6 : 5;
+      const t = k / (K - 1), y = 2.0 + t * 8.6, L = (2.9 * Math.pow(1 - t, 0.85) + 0.4) * wide * (far ? 1.08 : 1), droop = 0.5 - t * 1.1, a0 = R2() * 6.28, B = far ? 4 : imgFir && t < 0.8 ? 6 : 5;
       for (let b = 0; b < B; b++) {
-        if (gaps && R() < gaps * (1 - t)) continue;
-        const a = a0 + b * 6.283 / B + (R() - 0.5) * 0.5, l = L * (0.8 + R() * 0.35), dr = droop + (imgFir ? (R() - 0.5) * 0.25 : 0);
-        card(a, y + (R() - 0.5) * 0.3, l, l * 0.62, dr, false);
-        card(a, y + (R() - 0.5) * 0.3, l, l * 0.5, dr, true);
+        if (gaps && R2() < gaps * (1 - t)) continue;
+        const a = a0 + b * 6.283 / B + (R2() - 0.5) * 0.5, l = L * (0.8 + R2() * 0.35), dr = droop + (imgFir ? (R2() - 0.5) * 0.25 : 0);
+        card(a, y + (R2() - 0.5) * 0.3, l, l * 0.62 * (far ? 1.4 : 1), dr, false);
+        card(a, y + (R2() - 0.5) * 0.3, l, l * 0.5 * (far ? 2.1 : 1), dr, true);        // far, the upright cards close the gaps between whorls
       }
     }
-    if (imgFir) card(R() * 6.28, 10.2, 1.1, 0.7, -1.45, true);      // the leading shoot at the top
+    if (imgFir) card(R2() * 6.28, 10.2, 1.1, 0.7, -1.45, true);      // the leading shoot at the top
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
     return g;
-  });
+  };
+  const pineGeos = VARIANTS.map(v => pineGeo(v, false)), farGeos = VARIANTS.map(v => pineGeo(v, true));
   let treeMap = boughMap;
   if (real && !PEAKS) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
     pos = []; uv = []; nrm = []; idx = [];
@@ -1782,7 +1806,11 @@ if (COTS) {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
     folGeos = [g];
   }
-  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  // Pines near the rider are drawn in full from a set kept up to date as you ride; the rest are drawn simple.
+  // Each draws only its side of NEAR_R, so the two never overlap (the set reaches a little past it, to have time to refresh).
+  const LOD = !(real && !PEAKS), NEAR_R = 200;
+  const pineMat = side => { const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  folMat.customProgramCacheKey = () => 'pine-' + side;
   folMat.onBeforeCompile = s => {
     s.uniforms.uTime = uTime;
     s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -1790,6 +1818,7 @@ if (COTS) {
         vec4 wp = instanceMatrix * vec4(0., 0., 0., 1.);
         transformed.x += sin(uTime * 1.1 + wp.x * 0.13 + wp.z * 0.09) * 0.022 * position.y;
         transformed.z += sin(uTime * 0.9 + wp.z * 0.11) * 0.016 * position.y;
+        ${side === 'all' ? '' : `if ((distance(wp.xz, cameraPosition.xz) < ${NEAR_R.toFixed(1)}) == ${side === 'far'}) transformed = vec3(0.);`}
       #endif`);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
@@ -1799,6 +1828,8 @@ if (COTS) {
         diffuseColor.a *= 1. + max(0., 0.5 * log2(max(dot(lx, lx), dot(ly, ly)))) * 0.3; }
       #include <alphatest_fragment>`);
   };
+  snowify(folMat, 'tree');
+  return folMat; };
   const trunkGeo = real && !PEAKS ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
   let trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
   if (imgFir && imgBark && !(real && !PEAKS)) {             // the spruce's grey-brown scaly bark
@@ -1827,16 +1858,16 @@ if (COTS) {
     if (ALPINE && (y < 46 || Math.abs(meshH(x + 4, z) - meshH(x - 4, z)) + Math.abs(meshH(x, z + 4) - meshH(x, z - 4)) > 10.5)) continue;          // no trees in the lakes or on the cliffs
     spots.push([x, y, z]);
   }
-  snowify(folMat, 'tree');
   const which = spots.map(() => vr() * folGeos.length | 0), count = folGeos.map((_, v) => which.filter(w => w === v).length);
-  const fols = folGeos.map((g, v) => new THREE.InstancedMesh(g, folMat, count[v])), filled = count.map(() => 0);
+  const fols = (LOD ? farGeos : folGeos).map((g, v) => new THREE.InstancedMesh(g, pineMat(LOD ? 'far' : 'all'), count[v])), filled = count.map(() => 0);
   const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
+  const keep = LOD ? { mat: new Float32Array(spots.length * 16), col: new Float32Array(spots.length * 3), at: new Int32Array(spots.length) } : null;     // each pine's place and colour, for the near set
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   spots.forEach(([x, y, z], i) => {
     const s = 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
     const fol = fols[which[i]], j = filled[which[i]]++;
-    m4.compose(ps, q, sc); fol.setMatrixAt(j, m4); trunk.setMatrixAt(i, m4);
+    m4.compose(ps, q, sc); fol.setMatrixAt(j, m4); if (keep) m4.toArray(keep.mat, i * 16); else trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
       const nr = nearRoad(x, z);
       if (nr && nr.d < 70 && (nr.d < 45 || rnd() < 0.6)) {
@@ -1850,8 +1881,32 @@ if (COTS) {
     }
     if (imgFir && !(real && !PEAKS)) { const v = 0.66 + vr() * 0.28; fol.setColorAt(j, col.setRGB(0.5 * v, 0.72 * v * (0.92 + vr() * 0.12), 0.72 * v)); }     // the scan's olive, toward a spruce's dark blue-green
     else fol.setColorAt(j, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
+    if (keep) col.toArray(keep.col, i * 3);
   });
-  for (const m of [...fols, trunk]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  // Only the near pines cast shadows: the shadows reach a little over 100 m from the rider, well inside the near set.
+  for (const m of [...fols, trunk]) { m.castShadow = !LOD || m === trunk; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  if (LOD) {
+    const near = pineGeos.map((g, v) => { const m = new THREE.InstancedMesh(g, pineMat('near'), Math.max(1, count[v]));
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count[v]) * 3), 3); m.count = 0; m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+    trunk.count = 0; trunk.frustumCulled = true;                // far trunks are hidden in their crowns
+    let cx = 1e9, cz = 1e9; const REACH = NEAR_R + 60;
+    pinesNear = p => {
+      if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < 40 * 40) return;  // refreshed every 40 m: the set reaches 60 m past NEAR_R
+      cx = p.x; cz = p.z; const n = near.map(() => 0); let t = 0;
+      spots.forEach(([x, , z], i) => {
+        if ((x - cx) ** 2 + (z - cz) ** 2 > REACH * REACH) return;
+        const m = near[which[i]], k = n[which[i]]++;
+        m.instanceMatrix.array.set(keep.mat.subarray(i * 16, i * 16 + 16), k * 16); m.instanceColor.array.set(keep.col.subarray(i * 3, i * 3 + 3), k * 3);
+        trunk.instanceMatrix.array.set(keep.mat.subarray(i * 16, i * 16 + 16), t++ * 16);
+      });
+      for (const [m, c] of [...near.map((m, v) => [m, n[v]]), [trunk, t]]) {
+        m.count = c; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        m.boundingSphere = null; m.computeBoundingSphere();
+      }
+      st0.pinesNear = n.reduce((a, b) => a + b, 0);
+    };
+  }
+  st0.pines = spots.length;
 }
 
 /* ---------- the seasons: broadleaf trees that blossom, leaf, turn and go bare; a post-and-rail fence; leaves on the wind ---------- */
@@ -3947,6 +4002,7 @@ function tick() {
   phase += dt * Math.PI * 2 * (st.power > 5 ? 60 + Math.min(40, st.power / 8) : 0) / 60;
   const sway = Math.sin(phase);
   camera.position.copy(pose.p).addScaledVector(pose.r, LANE + sway * 0.004 * effort);
+  if (pinesNear) pinesNear(camera.position);
   camera.position.y += PH.h;
   look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += PH.look;
   camera.lookAt(look);
