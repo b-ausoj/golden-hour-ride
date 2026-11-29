@@ -259,9 +259,27 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const canvas2d = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 
 /* ---------- photo-scanned surfaces (Poly Haven, CC0) ---------- */
-const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('missing texture')); i.src = src; });
+// decode() unpacks the picture off the main thread, so it isn't done later, on it, by the first drawImage or texture upload
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => i.decode().catch(() => {}).then(() => res(i)); i.onerror = () => rej(new Error('missing texture')); i.src = src; });
+const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
+// Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
+// ?course=leckhampton or ?course=gotthard: a real road. Its file can also set the sun, the look of the land, the side of
+// the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
+const COURSE = (c => ['leckhampton', 'gotthard'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
+const DATA = 5;          // bump when the course files change, so browsers don't reuse an old copy
+const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
+// What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
+const courseExtras = courseFiles && courseFiles[0].then(() => {
+  const c = window.RIDE_COURSES[COURSE];
+  return { ground: c.look === 'alps' ? Promise.all([`${COURSE}_ortho.jpg?v=2`, `${COURSE}_relief.jpg?v=2`, 'alpine_grass.png'].map(n => loadOpt(`assets/${n}`))) : null,
+           sett: c.surface && c.surface.some(r => r[1] === 'sett') ? Promise.all(['patterned_cobblestone_diff_2k', 'patterned_cobblestone_nor_gl_2k', 'patterned_cobblestone_arm_2k'].map(n => loadOpt(`assets/${n}.jpg`))) : null };
+}, () => ({}));
+const woodP = Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadOpt(`assets/${n}.jpg`)));
+const barkP = Promise.all(['bark_brown_02_diff_1k', 'bark_brown_02_nor_gl_1k'].map(n => loadOpt(`assets/${n}.jpg`)));
+const firP = loadOpt('assets/fir_bough.png?v=1');
 let imgs = await Promise.all(TEX.map(n => loadImg(`assets/${n}.jpg`))).catch(() => null);
 if (!imgs || !readable(imgs[0]) || location.search.includes('embedded')) {
   // Opened straight from disk, a browser won't let a page read image files. Use the embedded copies instead.
@@ -270,10 +288,10 @@ if (!imgs || !readable(imgs[0]) || location.search.includes('embedded')) {
 }
 const [imgAsphalt, imgAsphaltN, imgGrass, imgGrassN, imgRock, imgGravel] = imgs;
 // Photo-scanned bark (Poly Haven "Bark Brown 02", CC0) for the broadleaf trees; without it they fall back to drawn bark.
-const [imgWood, imgWoodN] = (await Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
-const [imgBark, imgBarkN] = (await Promise.all(['bark_brown_02_diff_1k', 'bark_brown_02_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
+const [imgWood, imgWoodN] = (await woodP).map(i => i && readable(i) ? i : null);
+const [imgBark, imgBarkN] = (await barkP).map(i => i && readable(i) ? i : null);
 // A spruce bough laid out from Poly Haven's scanned "Fir Tree 01" sprigs (tools/build_fir_bough.py, CC0); without it the boughs are drawn.
-const imgFir = await loadImg('assets/fir_bough.png?v=1').then(i => readable(i) ? i : null, () => null);
+const imgFir = await firP.then(i => i && readable(i) ? i : null);
 const imgTex = (img, srgb) => {
   const t = new THREE.Texture(img); t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -302,16 +320,10 @@ const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.05, 9
 scene.add(camera);
 
 /* ---------- course: the invented valley, or a real road built from survey data ---------- */
-// ?course=leckhampton or ?course=gotthard: a real road. Its file can also set the sun, the look of the land, the side of
-// the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
-const COURSE = (c => ['leckhampton', 'gotthard'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 let real = null;
 if (COURSE !== 'valley') {
   $('loading').textContent = 'Building ' + document.querySelector(`#places [data-p="${COURSE}"]`).textContent + '…';
-  const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const DATA = 5;          // bump when the course files change, so browsers don't reuse an old copy
-  await addScript(`assets/${COURSE}.js?v=${DATA}`);
-  await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
+  await Promise.all(courseFiles);
   real = window.RIDE_COURSES[COURSE];
   real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
   const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
@@ -329,7 +341,7 @@ const PEAKS = !!real && real.look === 'alps';      // a real mountain road: pine
 // relief and the turf-or-rock the 10 m mesh can't carry. Without them (or opened from disk) the ground is drawn as before.
 const GROUND = await (async () => {
   if (!PEAKS) return null;
-  const [o, r, t] = (await Promise.all([`${COURSE}_ortho.jpg?v=2`, `${COURSE}_relief.jpg?v=2`, 'alpine_grass.png'].map(n => loadImg(`assets/${n}`).catch(() => null)))).map(i => i && readable(i) ? i : null);
+  const [o, r, t] = (await (await courseExtras).ground).map(i => i && readable(i) ? i : null);
   if (!o || !r) return null;
   const W = 2048, px = img => { const [, g] = canvas2d(W, W); g.drawImage(img, 0, 0, W, W); return g.getImageData(0, 0, W, W).data; }, po = px(o), pr = px(r);
   const tex = (img, srgb) => { const t = new THREE.Texture(img); t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t; };
@@ -963,8 +975,7 @@ function strip(offA, dyA, offB, dyB, uA, uB, vTiles, keep) {
 const SETT_COURSE = !!(real && real.surface && real.surface.some(r => r[1] === 'sett'));
 // Photo-scanned small setts laid in segmental arcs (Poly Haven "Patterned Cobblestone", CC0, 2.5 m square), the way the Tremola is paved.
 // Without them (a page opened straight from disk can't read them) the whole road is tarmac.
-const [imgSett, imgSettN, imgSettA] = SETT_COURSE ? (await Promise.all(['patterned_cobblestone_diff_2k', 'patterned_cobblestone_nor_gl_2k', 'patterned_cobblestone_arm_2k']
-  .map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null) : [];
+const [imgSett, imgSettN, imgSettA] = SETT_COURSE ? (await (await courseExtras).sett).map(i => i && readable(i) ? i : null) : [];
 const surfAt = new Uint8Array(N);
 if (imgSett && imgSettN && imgSettA) {
   const runs = real.surface, n = ctrl.length - (ONEWAY ? 1 : 0);
@@ -1801,7 +1812,9 @@ if (COTS) {
     for (const [x, z] of real.osm.trees) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
   }
   for (let n = 0; n < (real ? 320000 : ALPINE ? 280000 : 70000) && spots.length < (real ? 26000 : ALPINE ? 13000 : 7000); n++) {
-    const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78, nr = nearRoad(x, z), d = nr ? nr.d : 999;
+    const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78;
+    if (real && !real.wood(x, z)) continue;          // the cheap test first: most of a real map is not woodland
+    const nr = nearRoad(x, z), d = nr ? nr.d : 999;
     if (d < 11) continue;
     if (chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 170)) continue;
     if (snowAt && (snowAt[0] - x) ** 2 + (snowAt[1] - z) ** 2 < 9 * 9) continue;   // keep the snowman's meadow clear
@@ -2661,6 +2674,7 @@ function drawHeadUnit(kmh, w) {
 
 /* ---------- lens ---------- */
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
+composer.setPixelRatio(1);       // the scene at one pixel per CSS pixel, after a resize too: on a retina screen, twice that is four times the pixels and halves the frame rate
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.6, 3.5);
 composer.addPass(bloom);
