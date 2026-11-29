@@ -695,6 +695,27 @@ function meshH(x, z) {
   const u = fx - ix, v = fz - iz, a = H[iz * TW + ix], b = H[(iz + 1) * TW + ix], c = H[(iz + 1) * TW + ix + 1], d = H[iz * TW + ix + 1];
   return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v);
 }
+// The grid is coarser than the road is wide: a triangle with a corner up a steep bank can rise through the road and its verge
+// though its corners by the road lie below them. Wherever one does, lower its corners until it lies just under them.
+// (The verge's outer part is meant to run into the ground, so only the road and the inner verge are kept clear.)
+// (Only against the nearest stretch of road: in a hairpin the leg above must not dig a hole under the leg below.)
+{
+  st0.dug = [];                 // samples lowered, pass by pass: the last should be 0
+  for (let pass = 0; pass < 5; pass++) {
+    let moved = 0;
+    for (let i = 0; i < N; i++) for (let o = -4.2; o <= 4.21; o += 0.7) {
+      const x = P[i].x + R[i].x * o, z = P[i].z + R[i].z * o, a = Math.abs(o), nr = nearRoad(x, z);
+      if (!nr || Math.min(Math.abs(nr.i - i), N - Math.abs(nr.i - i)) > 8) continue;
+      const over = meshH(x, z) - (P[i].y - (a > 3.5 ? 0.72 * (a - 3.5) / 3.3 : 0) - 0.06);       // the road, and the verge falling away from it
+      if (over <= 0) continue;
+      const fx = (x + TS / 2) / TC, fz = (z + TS / 2) / TC, ix = Math.min(TG - 1, Math.max(0, Math.floor(fx))), iz = Math.min(TG - 1, Math.max(0, Math.floor(fz)));
+      const k0 = iz * TW + ix, tri = fx - ix + fz - iz <= 1 ? [k0, k0 + TW, k0 + 1] : [k0 + TW + 1, k0 + TW, k0 + 1];      // as meshH splits the cell
+      for (const k of tri) { H[k] -= over + 0.02; tPos[k * 3 + 1] = H[k]; }
+      moved++;
+    }
+    st0.dug.push(moved); if (!moved) break;
+  }
+}
 const tGeo = new THREE.BufferGeometry();
 tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
 tGeo.setAttribute('uv', new THREE.BufferAttribute(tUv, 2));
