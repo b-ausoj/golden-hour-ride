@@ -213,14 +213,14 @@ top = max(range(len(line)), key=lambda k: hts[k])
 cut = min(len(line), top + int(RUNOUT / STEP))
 line, hts = line[:cut], hts[:cut]
 def ride_time(a, watts):
-    # the ride's own sums (index.html, levelTable): 80 kg, 0.004 rolling, 0.32 m2 drag, descents count half, 0.1 s steps
+    # the ride's own sums (index.html, rideForce): 80 kg, 0.004 rolling, 0.32 m2 drag, push counted down to 0.5 m/s, 0.1 s steps
     sl = lambda k: (lambda g: g / math.sqrt(1 + g * g))((hts[min(len(hts) - 1, k + 1)] - hts[max(0, k - 1)]) / (2 * STEP))
     T = 0
     for _ in range(2):
         v, p, t = 6, 0, 0
         while p < (top - a) * STEP:
-            y = sl(a + round(round(p / 25) * 25 / STEP)); y = y if y > 0 else y * 0.5; brake = 80 * 0.5 * (v - 15) if v > 15 else 0
-            v = max(0.5, v + (watts / max(v, 2) - 80 * 9.81 * (y + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake) / 80 * 0.1); p += v * 0.1; t += 0.1
+            y = sl(a + round(round(p / 25) * 25 / STEP)); brake = 80 * 0.5 * (v - 15) if v > 15 else 0
+            v = max(0.5, v + (watts / max(v, 0.5) - 80 * 9.81 * (y + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake) / 80 * 0.1); p += v * 0.1; t += 0.1
         T = t
     return T
 start = station

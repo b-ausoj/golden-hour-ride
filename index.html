@@ -143,6 +143,7 @@
   <div class="step" id="gearrow" hidden title="Virtual gear for a smart trainer. Also the . and , keys, or say “gear up”, “gear down” or “gear four”."><button id="gless" aria-label="Gear down">−</button><span id="gval">Gear 6</span><button id="gmore" aria-label="Gear up">+</button></div>
   <div class="step" id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></div>
   <div class="step" id="pwrrow" title="Your power when no trainer is connected. Also the ↑ and ↓ keys."><span>Power</span><input id="pwr" type="range" min="0" max="600" step="5" value="220" aria-label="Power in watts"></div>
+  <div class="step" id="kgrow" title="Your weight, for the speed your power gives you on the road and up the hills. An 8 kg bike is added. Kept in this browser; ?weight=65 sets it for one visit."><button id="kless" aria-label="Lighter">−</button><span id="kval">Rider 72 kg</span><button id="kmore" aria-label="Heavier">+</button></div>
   <div class="lab">Pacer and ghost</div>
   <div class="step" title="A computer rider who holds this many watts on your road, obeying the same hills you do. The number at the bottom is the gap: minus when they are ahead of you, plus when you are ahead."><button id="pless" aria-label="Pacer easier">−</button><button id="pacer">Pacer: off</button><button id="pmore" aria-label="Pacer harder">+</button></div>
   <span id="pwait" title="Waits for you: the pacer eases off when you fall more than 20 seconds behind. Strict: they ride away."><button data-wait="1" class="on">Waits for you</button><button data-wait="0">Strict</button></span>
@@ -3519,8 +3520,20 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 
 /* ---------- ride ---------- */
 const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0 };      // photo mode: where the still camera stands and looks
-const KEEP = real && real.drive === 'right' ? 1 : -1, MASS = 80, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
+const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
+
+// Rider and bike together, for every speed in the game: yours, the pacer's and the lap targets'.
+const WEIGHT_KEY = 'golden-hour-ride-weight', BIKE_KG = 8;     // the rider's weight, kept in this browser; ?weight= sets it for one visit
+let RIDER_KG = (() => {
+  let n = 72; try { const k = localStorage.getItem(WEIGHT_KEY); if (k !== null && isFinite(+k)) n = +k; } catch {}
+  if (QS.get('weight') && isFinite(+QS.get('weight'))) n = +QS.get('weight');
+  return Math.max(35, Math.min(150, Math.round(n)));
+})(), MASS = RIDER_KG + BIKE_KG;
+// The push of the pedals against gravity, rolling resistance (0.004) and air drag (0.32 m² on the hoods). The push is
+// power over speed, counted down to a walking pace, so a steep climb at low power settles at the speed it would outside.
+// Above 54 km/h the rider feathers the brakes, so a descent does not run away.
+const rideForce = (watts, v, slope) => watts / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - (v > 15 ? MASS * 0.5 * (v - 15) : 0);
 
 /* ---------- pacer: a computer rider who holds a steady power on the same road ----------
    The pacer is kept as a gap in metres from you (plus = up the road), so skipping along the course carries them with you.
@@ -3594,9 +3607,7 @@ function stepPacer(dt) {
     // a friendly pacer eases to just over half power while you are more than 20 seconds behind
     const want = pacer.wait && pacer.secs > 20 ? pacer.watts * 0.55 : pacer.watts;
     pacer.pw += (want - pacer.pw) * Math.min(1, dt * 1.5);
-    const v = pacer.v, slope = pp.t.y > 0 ? pp.t.y : pp.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-    const force = pacer.pw / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;
-    pacer.v = Math.max(0.5, v + force / MASS * dt);
+    pacer.v = Math.max(0.5, pacer.v + rideForce(pacer.pw, pacer.v, pp.t.y) / MASS * dt);
     pacer.gap += (pacer.v - st.v) * dt;
     pacer.secs = pacer.gap > 0 ? pacer.gap / Math.max(st.v, 1.5) : pacer.gap / Math.max(pacer.v, 1.5);
     pacer.crank += dt * Math.PI * 2 * 85 / 60; pacer.pedal();
@@ -3683,7 +3694,7 @@ let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
    you; My best is your own best lap. It is deliberately quiet: one line of text at each quarter, gold when you are ahead,
    plain when you are behind, never red, and past a minute behind it stops counting. A lap with a skip in it does not count. */
 const LAP_KEY = 'golden-hour-ride-lap-' + RIDE_ID, LAP_SET = 'golden-hour-ride-laptarget', LSTEP = 25, LN = Math.ceil(LAPLEN / LSTEP);
-const LEVELS = { easy: ['Easy', 130], steady: ['Steady', 170], strong: ['Strong', 240] };   // on the Alps lap: about 11:00, 8:40 and 7:00
+const LEVELS = { easy: ['Easy', 130], steady: ['Steady', 170], strong: ['Strong', 240] };   // on the Alps lap at 72 kg: about 18:00, 14:50 and 11:50
 const lap = { live: true, n: 1, t: 0, p: 0, splits: [0], done: [], target: 'off', said: 0, sayT: 0, tables: {} }, lpose = mkPose();
 let bestLap = (() => { try { const b = JSON.parse(localStorage.getItem(LAP_KEY)); return b && Array.isArray(b.s) && b.s.length === LN + 1 ? b : null; } catch { return null; } })();
 let slopes = null;
@@ -3695,8 +3706,7 @@ const levelTable = watts => {
     let p = 0, t = 0, next = 0;
     while (p < LAPLEN) {
       while (next < LN && p >= next * LSTEP) T[next++] = t;
-      const y = slopes[Math.min(LN, Math.round(p / LSTEP))], slope = y > 0 ? y : y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-      v = Math.max(0.5, v + (watts / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake) / MASS * 0.1);
+      v = Math.max(0.5, v + rideForce(watts, v, slopes[Math.min(LN, Math.round(p / LSTEP))]) / MASS * 0.1);
       p += v * 0.1; t += 0.1;
     }
     T[LN] = t;
@@ -3722,6 +3732,16 @@ const setLapTarget = k => {
 for (const b of $('laptarget').children) b.addEventListener('click', () => setLapTarget(b.dataset.l));
 try { const k = localStorage.getItem(LAP_SET); if (k && (k !== 'best' || bestLap)) lap.target = LEVELS[k] || k === 'best' ? k : 'off'; } catch {}
 lapNote();
+const setWeight = kg => {
+  RIDER_KG = Math.max(35, Math.min(150, Math.round(kg))); MASS = RIDER_KG + BIKE_KG;
+  try { localStorage.setItem(WEIGHT_KEY, String(RIDER_KG)); } catch {}
+  $('kval').textContent = 'Rider ' + RIDER_KG + ' kg';
+  lap.tables = {}; lapNote();                       // the lap targets' times depend on the weight
+};
+$('kval').textContent = 'Rider ' + RIDER_KG + ' kg';
+$('kless').addEventListener('click', () => setWeight(RIDER_KG - 1));
+$('kmore').addEventListener('click', () => setWeight(RIDER_KG + 1));
+st.setWeight = setWeight;
 const startLap = () => { lap.live = true; lap.t = 0; lap.splits = [0]; lap.said = 0; };
 const finishLap = () => {
   const t = lap.t, T = targetTable(), prev = bestLap;
@@ -3791,13 +3811,10 @@ function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   uTime.value += dt; if (snowStep) snowStep(uTime.value); if (santaStep) santaStep(uTime.value);
 
-  // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
-  // Descents count half, and above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
-  const v = st.v, slope = pose.t.y > 0 ? pose.t.y : pose.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-  const force = st.power / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;
-  st.v = Math.max(0.5, v + force / MASS * dt);
+  const v = st.v;
+  st.v = Math.max(0.5, v + rideForce(st.power, v, pose.t.y) / MASS * dt);
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
