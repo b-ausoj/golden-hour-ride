@@ -33,7 +33,7 @@ Then open http://localhost:8791/.
 
 - `index.html` – the whole ride.
 - `assets/` – textures, course data, and the sounds in `assets/sound/`. `textures.js` is an embedded copy of the textures, used only when the page is opened straight from disk (it leaves out the Gotthard setts, aerial photos and grass, so opened that way the Tremola is tarmac throughout and its ground is drawn, not photographed).
-- `tools/` – scripts that build the Leckhampton and Gotthard course data (`build_gotthard.py` runs with Python 3.10 or later and caches its downloads in `tools/.cache/`), the Gotthard ground from aerial photos (`build_gotthard_ortho.py`, run after it) and the tussock of mountain grass (`build_alpine_grass.py`); each script's header gives the command to run it.
+- `tools/` – scripts that build the Leckhampton and Gotthard course data (`build_gotthard.py` runs with Python 3.10 or later and caches its downloads in `tools/.cache/`), the Gotthard ground from aerial photos (`build_gotthard_ortho.py`, run after it), the tussock of mountain grass (`build_alpine_grass.py`) and the spruce bough the pines are made of (`build_fir_bough.py`); each script's header gives the command to run it.
 - `remote/` – the phone gear shifter: the phone page, the laptop script and a small relay on Spacefast's Zero runtime. See `remote/README.md`.
 - `deploy.sh` – builds the published site from the ride plus `remote/`, and publishes it to Spacefast.
 

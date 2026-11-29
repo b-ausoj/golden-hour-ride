@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 mkdir -p dist
 find dist -mindepth 1 -maxdepth 1 ! -name .spacefast ! -name .git -exec rm -rf {} +
 mkdir -p dist/assets dist/server
-cp assets/*.jpg assets/alpine_grass.png assets/leckhampton.js assets/leckhampton_osm.js assets/gotthard.js assets/gotthard_osm.js dist/assets/
+cp assets/*.jpg assets/alpine_grass.png assets/fir_bough.png assets/leckhampton.js assets/leckhampton_osm.js assets/gotthard.js assets/gotthard_osm.js dist/assets/
 mkdir -p dist/assets/sound && cp assets/sound/*.mp3 dist/assets/sound/      # world sounds and music
 cp remote/sf.jsonc remote/package.json remote/remote.html remote/remote-laptop.js dist/
 cp remote/server/index.ts dist/server/

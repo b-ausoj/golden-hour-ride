@@ -272,6 +272,8 @@ const [imgAsphalt, imgAsphaltN, imgGrass, imgGrassN, imgRock, imgGravel] = imgs;
 // Photo-scanned bark (Poly Haven "Bark Brown 02", CC0) for the broadleaf trees; without it they fall back to drawn bark.
 const [imgWood, imgWoodN] = (await Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
 const [imgBark, imgBarkN] = (await Promise.all(['bark_brown_02_diff_1k', 'bark_brown_02_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
+// A spruce bough laid out from Poly Haven's scanned "Fir Tree 01" sprigs (tools/build_fir_bough.py, CC0); without it the boughs are drawn.
+const imgFir = await loadImg('assets/fir_bough.png?v=1').then(i => readable(i) ? i : null, () => null);
 const imgTex = (img, srgb) => {
   const t = new THREE.Texture(img); t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -1681,7 +1683,9 @@ if (COTS) {
 
 /* ---------- pines: a trunk plus whorls of needle cards ---------- */
 {
-  const [bc, bg] = canvas2d(256, 256);
+  const [bc, bg] = imgFir ? canvas2d(imgFir.width, imgFir.height) : canvas2d(256, 256);
+  if (imgFir) { bg.drawImage(imgFir, 0, 0); bg.scale(imgFir.width / 256, imgFir.height / 256); }      // the Christmas snow below is drawn on a 256 square
+  else {
   bg.lineCap = 'round';
   bg.strokeStyle = '#2a1d12'; bg.lineWidth = 5; bg.beginPath(); bg.moveTo(0, 128); bg.lineTo(240, 128); bg.stroke();
   for (let x = 4; x < 250; x += 2.2) {
@@ -1692,6 +1696,7 @@ if (COTS) {
       bg.beginPath(); bg.moveTo(x, 128);
       bg.quadraticCurveTo(x + reach * 0.25, 128 + sgn * reach * 0.6, x + reach * 0.5 + rnd() * 8, 128 + sgn * reach); bg.stroke();
     }
+  }
   }
   if (XMAS) {                                          // snow lying along each bough, heavier on the upper side, green showing at the tips
     const edge = (x, k) => Math.pow(1 - x / 262, 0.55) * 112 * k;
@@ -1705,7 +1710,7 @@ if (COTS) {
   }
   const boughMap = new THREE.CanvasTexture(bc); boughMap.colorSpace = THREE.SRGBColorSpace; boughMap.anisotropy = 4;
 
-  const pos = [], uv = [], nrm = [], idx = [];
+  let pos = [], uv = [], nrm = [], idx = [];
   const card = (a, y, L, W, droop, vertical) => {
     const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop), base = pos.length / 3;
     for (const [x, w] of [[0, -0.5], [1, -0.5], [1, 0.5], [0, 0.5]]) {
@@ -1716,17 +1721,31 @@ if (COTS) {
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  for (let k = 0; k < 15; k++) {
-    const t = k / 14, y = 2.0 + t * 8.6, L = 2.9 * Math.pow(1 - t, 0.85) + 0.4, droop = 0.5 - t * 1.1, a0 = rnd() * 6.28;
-    for (let b = 0; b < 5; b++) {
-      const a = a0 + b * 1.2566 + (rnd() - 0.5) * 0.5, l = L * (0.8 + rnd() * 0.35);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.62, droop, false);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.5, droop, true);
+  // A spruce: whorls of boughs up the trunk, drooping low down and lifting toward the leader. With the scanned bough there are
+  // three shapes (a full tree, a narrow spire and a ragged one with boughs missing), so a wood is not one tree repeated.
+  // They draw on their own random numbers, so where the trees stand stays as it was.
+  const vr = (() => { let v = 917; return () => (v = (v * 1664525 + 1013904223) >>> 0) / 4294967296; })(), R = imgFir ? vr : rnd;
+  const VARIANTS = imgFir ? [[17, 1, 0], [19, 0.78, 0.05], [15, 1.08, 0.22]] : [[15, 1, 0]];
+  const pineGeos = VARIANTS.map(([K, wide, gaps]) => {
+    pos = []; uv = []; nrm = []; idx = [];
+    for (let k = 0; k < K; k++) {
+      const t = k / (K - 1), y = 2.0 + t * 8.6, L = (2.9 * Math.pow(1 - t, 0.85) + 0.4) * wide, droop = 0.5 - t * 1.1, a0 = R() * 6.28, B = imgFir && t < 0.8 ? 6 : 5;
+      for (let b = 0; b < B; b++) {
+        if (gaps && R() < gaps * (1 - t)) continue;
+        const a = a0 + b * 6.283 / B + (R() - 0.5) * 0.5, l = L * (0.8 + R() * 0.35), dr = droop + (imgFir ? (R() - 0.5) * 0.25 : 0);
+        card(a, y + (R() - 0.5) * 0.3, l, l * 0.62, dr, false);
+        card(a, y + (R() - 0.5) * 0.3, l, l * 0.5, dr, true);
+      }
     }
-  }
+    if (imgFir) card(R() * 6.28, 10.2, 1.1, 0.7, -1.45, true);      // the leading shoot at the top
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
+    return g;
+  });
   let treeMap = boughMap;
   if (real && !PEAKS) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
-    pos.length = uv.length = nrm.length = idx.length = 0;
+    pos = []; uv = []; nrm = []; idx = [];
     const [lc, lg] = canvas2d(256, 256);
     for (let i = 0; i < 760; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 116, l = 20 + rnd() * 42 | 0;
@@ -1745,11 +1764,13 @@ if (COTS) {
     for (const a of [0, 1.047, 2.094]) { const cx = Math.cos(a) * 4.2, cz = Math.sin(a) * 4.2; quad([[-cx, 3.2, -cz], [cx, 3.2, cz], [cx, 10.8, cz], [-cx, 10.8, -cz]]); }
     for (const y of [5.6, 8.2]) quad([[-3.7, y, -3.7], [3.7, y, -3.7], [3.7, y, 3.7], [-3.7, y, 3.7]]);
   }
-  const folGeo = new THREE.BufferGeometry();
-  folGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  folGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  folGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  folGeo.setIndex(idx);
+  let folGeos = pineGeos;
+  if (real && !PEAKS) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
+    folGeos = [g];
+  }
   const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
   folMat.onBeforeCompile = s => {
     s.uniforms.uTime = uTime;
@@ -1761,8 +1782,18 @@ if (COTS) {
       #endif`);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
+    // The needles are thin, so the smaller mipmaps average them away and a far tree would fade to a few sticks:
+    // there, count the needles as more solid than they are.
+    if (imgFir) s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', `{ vec2 lx = dFdx(vMapUv * 1024.), ly = dFdy(vMapUv * 1024.);
+        diffuseColor.a *= 1. + max(0., 0.5 * log2(max(dot(lx, lx), dot(ly, ly)))) * 0.3; }
+      #include <alphatest_fragment>`);
   };
   const trunkGeo = real && !PEAKS ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
+  let trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
+  if (imgFir && imgBark && !(real && !PEAKS)) {             // the spruce's grey-brown scaly bark
+    const t = imgTex(imgBark, true); t.repeat.set(1, 5);
+    trunkMat = new THREE.MeshStandardMaterial({ color: 0x8c8078, map: t, roughness: 1 });
+  }
   const spots = [];
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
   if (real) {
@@ -1784,13 +1815,15 @@ if (COTS) {
     spots.push([x, y, z]);
   }
   snowify(folMat, 'tree');
-  const fol = new THREE.InstancedMesh(folGeo, folMat, spots.length);
-  const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 }), spots.length);
+  const which = spots.map(() => vr() * folGeos.length | 0), count = folGeos.map((_, v) => which.filter(w => w === v).length);
+  const fols = folGeos.map((g, v) => new THREE.InstancedMesh(g, folMat, count[v])), filled = count.map(() => 0);
+  const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   spots.forEach(([x, y, z], i) => {
     const s = 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
-    m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
+    const fol = fols[which[i]], j = filled[which[i]]++;
+    m4.compose(ps, q, sc); fol.setMatrixAt(j, m4); trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
       const nr = nearRoad(x, z);
       if (nr && nr.d < 70 && (nr.d < 45 || rnd() < 0.6)) {
@@ -1802,9 +1835,10 @@ if (COTS) {
         }
       }
     }
-    fol.setColorAt(i, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
+    if (imgFir && !(real && !PEAKS)) { const v = 0.66 + vr() * 0.28; fol.setColorAt(j, col.setRGB(0.5 * v, 0.72 * v * (0.92 + vr() * 0.12), 0.72 * v)); }     // the scan's olive, toward a spruce's dark blue-green
+    else fol.setColorAt(j, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
   });
-  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  for (const m of [...fols, trunk]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
 }
 
 /* ---------- the seasons: broadleaf trees that blossom, leaf, turn and go bare; a post-and-rail fence; leaves on the wind ---------- */
