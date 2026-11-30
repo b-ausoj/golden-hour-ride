@@ -2387,7 +2387,7 @@ if (real && real.osm.buildings.length) {
   for (const m of [walls, pitched, flat]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
-  // A pass's buildings, from their mapped footprints and heights: hotels and houses of plaster on a stone plinth, with a row of
+  // A pass's iconic buildings (the course names them; no others are drawn), from their mapped footprints and heights: hotels and houses of plaster on a stone plinth, with a row of
   // shuttered windows to each storey counted down from the eaves; barns and huts of larch boards; all under roofs of grey stone slabs.
   if (PEAKS && real.osm.houses) {
     const HS = real.osm.houses, STOREY = 3.0, BAY = 3.4;
@@ -2434,8 +2434,12 @@ if (real && real.osm.buildings.length) {
           diffuseColor.rgb *= mix(0.72, 1., smoothstep(0.15, 1.4, vTop));                                // in the shadow of the eaves
           diffuseColor.rgb *= mix(0.8, 1., smoothstep(0., 0.5, vEdge));                                  // and at the corners
           diffuseColor.rgb *= mix(vec3(0.74, 0.7, 0.64), vec3(1.), smoothstep(1.2, 2.6, vBy));          // splashed up from the ground
-          if (vBy < 1.3 || vTop > vH) diffuseColor.rgb = vec3(0.42, 0.41, 0.39) * (0.8 + 0.4 * fract(sin(dot(floor(vMapUv * vec2(9., 3.)), vec2(12.9898, 78.233))) * 43758.5453))     // a plinth of rough granite, and the foundations where the ground falls away
-            * mix(0.75, 1., smoothstep(0., 0.5, vEdge));
+          if (vBy < 1.3 || vTop > vH) {                 // a plinth of rough granite, and the foundations where the ground falls away: courses of blocks
+            vec2 bp = vWp * vec2(1.6, 2.6); bp.x += floor(bp.y) * 0.5;
+            vec2 bc = floor(bp), bf = fract(bp);
+            float j = min(min(bf.x, 1. - bf.x) * 1.6, min(bf.y, 1. - bf.y)), r = fract(sin(dot(bc, vec2(12.9898, 78.233))) * 43758.5453);
+            diffuseColor.rgb = vec3(0.47, 0.46, 0.44) * (0.9 + 0.18 * r) * mix(0.62, 1., smoothstep(0.02, 0.07, j)) * mix(0.75, 1., smoothstep(0., 0.5, vEdge));
+          }
         }`);
     };
     const mat = (map, rough, bw, bh, wall, key) => { const m = new THREE.MeshStandardMaterial({ map, roughness: rough }); m.onBeforeCompile = scale(bw, bh, wall); m.customProgramCacheKey = () => key; return m; };
@@ -2462,6 +2466,7 @@ if (real && real.osm.buildings.length) {
       let lo = 1e9, hi = -1e9;
       for (const [u, v] of [[0, 0], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]]) { const y = meshH(x + u * c - v * sn, z + u * sn + v * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
       q.setFromAxisAngle(up, -ang);
+      hi = Math.min(hi, Math.max(lo, meshH(x, z)) + 0.3);      // stand on the ground at the middle: uphill the walls go into the slope, downhill the foundation shows
       const wood = kind === 0 && w * d < 70 && h < 6;
       const into = wood ? barns : walls, k = wood ? cnt.b++ : cnt.w++;
       into.setMatrixAt(k, m4.compose(ps.set(x, lo - 0.4, z), q, sc.set(w, h + hi - lo + 0.4, d))); (wood ? barnH : wallH)[k] = h;

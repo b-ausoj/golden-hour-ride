@@ -25,6 +25,7 @@ def start(line, hts, top):
 # The sun of a late summer afternoon in the west-south-west, high enough (22 degrees) to clear the ridge over Gletsch,
 # which stands 17 degrees high that way from the first hairpins (and 38 to the south): so the climb starts in the light.
 build({'key': 'furka', 'name': 'Furka Pass from Gletsch', 'latlon': latlon, 'start': start, 'runout': 700, 'bbox': box,
-       'sunAz': -70, 'sunElev': 22, 'snow': [2650, 2950], 'top': 'Furkapass', 'glaciers': True, 'houses': True,
+       'sunAz': -70, 'sunElev': 22, 'snow': [2650, 2950], 'top': 'Furkapass', 'glaciers': True,
+       'houses': ['Belvedere', 'Hôtel Glacier du Rhône', 'Hotel Furkablick'],      # only the pass's iconic hotels: the land is otherwise left bare
        'sounds': lambda at, s, t: {'bed': ['birds', 0.25], 'at': [['stream', at(s + 120), -1, 40, 260, 0.7], ['church', at(s + 60), -1, 180, 520, 0.8],
                                    ['cowbells', at(s + 2600), 1, 90, 360, 0.75], ['stream', at(s + 5300), -1, 60, 320, 0.8], ['cowbells', at(s + 8200), -1, 90, 360, 0.6]]}})

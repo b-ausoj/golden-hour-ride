@@ -150,7 +150,7 @@ def ride_time(hts, a, top, watts):
     return T
 
 def build(c):
-    """c: the course. key, latlon (the road as (lat, lon), ridden in order), start(line, hts, top) -> index, runout (m past
+    """c: the course. key, houses (the names of the iconic buildings to draw; no others are), latlon (the road as (lat, lon), ridden in order), start(line, hts, top) -> index, runout (m past
     the top), bbox (lat0, lon0, lat1, lon1: where to look for bridges and surfaces), sounds(at, start, top), and what the
     ride reads as it is: name, sunAz, sunElev, snow, top, drive."""
     K = c['key']
@@ -342,7 +342,7 @@ def osm_layers(c, size, cells, cE, cN, CELL, ALT, road, alti, box):
             elif t.get('building') and len(pts) >= 4:
                 x, z = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
                 buildings.append([round(x, 1), round(z, 1), round(max(math.dist(a, b) for a in pts for b in pts), 1)])
-                if c.get('houses') and inside(x, z, 40) and t.get('building') != 'roof' and t.get('layer', '0') == '0' and not over_road(pts, rxz):
+                if t.get('name') in c.get('houses', ()) and inside(x, z, 40) and t.get('building') != 'roof' and t.get('layer', '0') == '0' and not over_road(pts, rxz):
                     houses.append(house(pts, t))           # not a roof over the road (a gallery), and not one the road runs through
             elif t.get('barrier'):
                 for (x1, z1), (x2, z2) in zip(pts, pts[1:]):
