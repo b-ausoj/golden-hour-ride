@@ -10,4 +10,6 @@ video/trailer/.hyperframes/
 *.mp4
 *.webm
 tools/sound-raw/
+# terrain tiles and map data downloaded by the course build scripts
+tools/.cache/
 mockups/

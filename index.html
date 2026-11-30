@@ -119,10 +119,14 @@
   #log td:last-child { text-align: right; }
   #log .muted { opacity: .65; }
   #log button { margin-top: 12px; font: inherit; font-size: 11px; color: #fff; background: none; border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
-  body.clean #hud, body.clean #ctl, body.clean #place, body.clean #menu, body.clean #devices, body.clean #toast, body.clean #help, body.clean #log, body.clean #credit, body.clean #lapbar, body.clean #lapsay { display: none; }
+  body.clean #hud, body.clean #ctl, body.clean #place, body.clean #menu, body.clean #devices, body.clean #toast, body.clean #help, body.clean #log, body.clean #credit, body.clean #map, body.clean #lapbar, body.clean #lapsay { display: none; }
   body.clean { cursor: none; }
   body.nocursor, body.nocursor * { cursor: none !important; }      /* riding, and the mouse left alone for a few seconds */
-  #credit { position: fixed; right: 14px; bottom: 10px; font-size: 10px; letter-spacing: .04em; opacity: .7; text-shadow: 0 1px 6px rgba(0,0,0,.7); max-width: 46vw; text-align: right; }
+  #fade { position: fixed; inset: 0; background: #0b0a09; opacity: 0; pointer-events: none; }
+  /* bottom right: the map of the course, with the data credits under it */
+  #corner { position: fixed; right: 14px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+  #map { pointer-events: auto; cursor: pointer; border-radius: 12px; background: rgba(20,16,12,.45); border: 1px solid rgba(255,255,255,.25); backdrop-filter: blur(6px); }
+  #credit { font-size: 10px; letter-spacing: .04em; opacity: .7; text-shadow: 0 1px 6px rgba(0,0,0,.7); max-width: 46vw; text-align: right; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -143,7 +147,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="scheidegg_grindelwald">Grosse Scheidegg from Grindelwald</button><button data-p="scheidegg_meiringen">Grosse Scheidegg from Meiringen</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="newcourse" hidden role="status"><small>New course</small><b id="nc-name"></b><span id="nc-text"></span><div><button id="nc-go">Ride it</button><button id="nc-later">Later</button></div></div>
 <div id="ctl">
@@ -158,6 +162,7 @@
   <div class="step" id="gearrow" hidden title="Virtual gear for a smart trainer. Also the . and , keys, or say “gear up”, “gear down” or “gear four”."><button id="gless" aria-label="Gear down">−</button><span id="gval">Gear 6</span><button id="gmore" aria-label="Gear up">+</button></div>
   <div class="step" id="hills" title="How much of each hill a smart trainer makes you feel. Turn it down if the climbs are too hard; 0 % is flat."><button id="hless" aria-label="Make hills easier">−</button><span id="hval">Hills 50 %</span><button id="hmore" aria-label="Make hills harder">+</button></div>
   <div class="step" id="pwrrow" title="Your power when no trainer is connected. Also the ↑ and ↓ keys."><span>Power</span><input id="pwr" type="range" min="0" max="600" step="5" value="220" aria-label="Power in watts"></div>
+  <div class="step" id="kgrow" title="Your weight, for the speed your power gives you on the road and up the hills. An 8 kg bike is added. Kept in this browser; ?weight=65 sets it for one visit."><button id="kless" aria-label="Lighter">−</button><span id="kval">Rider 72 kg</span><button id="kmore" aria-label="Heavier">+</button></div>
   <div class="lab">Pacer and ghost</div>
   <div class="step" title="A computer rider who holds this many watts on your road, obeying the same hills you do. The number at the bottom is the gap: minus when they are ahead of you, plus when you are ahead."><button id="pless" aria-label="Pacer easier">−</button><button id="pacer">Pacer: off</button><button id="pmore" aria-label="Pacer harder">+</button></div>
   <span id="pwait" title="Waits for you: the pacer eases off when you fall more than 20 seconds behind. Strict: they ride away."><button data-wait="1" class="on">Waits for you</button><button data-wait="0">Strict</button></span>
@@ -233,7 +238,8 @@
   <div class="acts"><button id="resume">Keep riding</button><button id="again">New ride</button></div>
   <div class="acts" style="margin-top:8px"><button id="tcx" title="Saves a .tcx file of this ride. Upload it at strava.com/upload/select, or to Garmin Connect, TrainingPeaks and others.">Download for Strava</button></div>
 </div>
-<div id="credit"></div>
+<div id="corner"><canvas id="map" title="The course, north up. Click the road to ride from there." aria-label="Course map: click the road to ride from there"></canvas><div id="credit"></div></div>
+<div id="fade"></div>
 <div id="loading"><div><q id="quote"></q><cite id="quoteby"></cite><small id="loadmsg">Building the valley…</small></div></div>
 <script>
 // Something to read while the valley is built: one of ten lines about riding, a different one each visit. ?quote=3 shows a chosen one.
@@ -296,9 +302,27 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const canvas2d = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 
 /* ---------- photo-scanned surfaces (Poly Haven, CC0) ---------- */
-const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('missing texture')); i.src = src; });
+// decode() unpacks the picture off the main thread, so it isn't done later, on it, by the first drawImage or texture upload
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => i.decode().catch(() => {}).then(() => res(i)); i.onerror = () => rej(new Error('missing texture')); i.src = src; });
+const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
+// Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
+// ?course=leckhampton, gotthard, furka, grimsel, scheidegg_grindelwald or scheidegg_meiringen: a real road. Its file can also set the sun, the look of the land, the side of
+// the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
+const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
+const DATA = 8;          // bump when the course files change, so browsers don't reuse an old copy
+const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
+// What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
+const courseExtras = courseFiles && courseFiles[0].then(() => {
+  const c = window.RIDE_COURSES[COURSE];
+  return { ground: c.look === 'alps' ? Promise.all([`${COURSE}_ortho.jpg?v=3`, `${COURSE}_relief.jpg?v=3`, 'alpine_grass.png'].map(n => loadOpt(`assets/${n}`))) : null,
+           sett: c.surface && c.surface.some(r => r[1] === 'sett') ? Promise.all(['patterned_cobblestone_diff_2k', 'patterned_cobblestone_nor_gl_2k', 'patterned_cobblestone_arm_2k'].map(n => loadOpt(`assets/${n}.jpg`))) : null };
+}, () => ({}));
+const woodP = Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadOpt(`assets/${n}.jpg`)));
+const barkP = Promise.all(['bark_brown_02_diff_1k', 'bark_brown_02_nor_gl_1k'].map(n => loadOpt(`assets/${n}.jpg`)));
+const firP = loadOpt('assets/fir_bough.png?v=1');
 let imgs = await Promise.all(TEX.map(n => loadImg(`assets/${n}.jpg`))).catch(() => null);
 if (!imgs || !readable(imgs[0]) || location.search.includes('embedded')) {
   // Opened straight from disk, a browser won't let a page read image files. Use the embedded copies instead.
@@ -307,8 +331,10 @@ if (!imgs || !readable(imgs[0]) || location.search.includes('embedded')) {
 }
 const [imgAsphalt, imgAsphaltN, imgGrass, imgGrassN, imgRock, imgGravel] = imgs;
 // Photo-scanned bark (Poly Haven "Bark Brown 02", CC0) for the broadleaf trees; without it they fall back to drawn bark.
-const [imgWood, imgWoodN] = (await Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
-const [imgBark, imgBarkN] = (await Promise.all(['bark_brown_02_diff_1k', 'bark_brown_02_nor_gl_1k'].map(n => loadImg(`assets/${n}.jpg`).catch(() => null)))).map(i => i && readable(i) ? i : null);
+const [imgWood, imgWoodN] = (await woodP).map(i => i && readable(i) ? i : null);
+const [imgBark, imgBarkN] = (await barkP).map(i => i && readable(i) ? i : null);
+// A spruce bough laid out from Poly Haven's scanned "Fir Tree 01" sprigs (tools/build_fir_bough.py, CC0); without it the boughs are drawn.
+const imgFir = await firP.then(i => i && readable(i) ? i : null);
 const imgTex = (img, srgb) => {
   const t = new THREE.Texture(img); t.wrapS = t.wrapT = THREE.RepeatWrapping;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -336,19 +362,59 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.05, 9000);
 scene.add(camera);
 
+/* ---------- course: the invented valley, or a real road built from survey data ---------- */
+let real = null;
+if (COURSE !== 'valley') {
+  $('loadmsg').textContent = 'Building ' + document.querySelector(`#places [data-p="${COURSE}"]`).textContent + '…';
+  await Promise.all(courseFiles);
+  real = window.RIDE_COURSES[COURSE];
+  real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
+  const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
+  real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres (above real.alt, where a course gives one)
+  real.mask = b64 => { const m = b64 ? Uint8Array.from(atob(b64), c => c.charCodeAt(0)) : null; return (x, z) => {      // a map layer on the terrain's grid
+    if (!m) return false; const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
+    if (ix < 0 || iz < 0 || ix > g || iz > g) return false; const i = iz * (g + 1) + ix; return ((m[i >> 3] >> (i & 7)) & 1) === 1; }; };
+  real.wood = real.mask(real.osm.woods); // is this spot mapped as woodland?
+  real.rock = real.mask(real.osm.rock);  // mapped scree and bare rock
+  real.ice = real.osm.ice ? real.mask(real.osm.ice) : null;     // mapped glaciers
+  real.lakes = (real.osm.lakes || []).map(l => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [x, z] of l.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } return { ...l, box: [x0, x1, z0, z1] }; });
+  $('credit').textContent = real.credit + ' ' + real.osm.credit;
+}
+const PEAKS = !!real && real.look === 'alps';      // a real mountain road: pines, bare rock and old snow, in place of English fields
+// A real pass can bring its ground from survey data (tools/build_pass_ortho.py): the colour from aerial photos, and the fine
+// relief and the turf-or-rock the 10 m mesh can't carry. Without them (or opened from disk) the ground is drawn as before.
+const GROUND = await (async () => {
+  if (!PEAKS) return null;
+  const [o, r, t] = (await (await courseExtras).ground).map(i => i && readable(i) ? i : null);
+  if (!o || !r) return null;
+  const W = 2048, px = img => { const [, g] = canvas2d(W, W); g.drawImage(img, 0, 0, W, W); return g.getImageData(0, 0, W, W).data; }, po = px(o), pr = px(r);
+  const tex = (img, srgb) => { const t = new THREE.Texture(img); t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.needsUpdate = true; return t; };
+  let tuft = null;            // a tussock of scanned blades (tools/build_alpine_grass.py), and its average colour, for the tufts on the verges
+  if (t) { const [, g] = canvas2d(128, 128); g.drawImage(t, 0, 0, 128, 128); const d = g.getImageData(0, 0, 128, 128).data, m = [0, 0, 0]; let w = 0;
+    for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; w += a; for (let c = 0; c < 3; c++) m[c] += a * (d[i + c] / 255) ** 2.2; }
+    tuft = { tex: imgTex(t, true), mean: m.map(v => v / w) }; }
+  return { ortho: tex(o, true), relief: tex(r), tuft,
+    look: (x, z) => {         // the ground's colour here as the terrain shader draws it (less its grain), and turf (1) or rock (0)
+      const [cr, cg, cb, turf] = GROUND.at(x, z), l = (cr + cg + cb) / 3, k = Math.pow(l, 0.2) * 0.8;
+      return [Math.max(0, l + (cr - l) * 1.2) * k, Math.max(0, l + (cg - l) * 1.2) * k, Math.max(0, l + (cb - l) * 1.2) * k, turf]; },
+    at: (x, z) => { const i = (Math.min(W - 1, Math.max(0, Math.floor((z / real.size + 0.5) * W))) * W + Math.min(W - 1, Math.max(0, Math.floor((x / real.size + 0.5) * W)))) * 4;      // linear colour, and turf (1) or rock (0)
+      return [(po[i] / 255) ** 2.2, (po[i + 1] / 255) ** 2.2, (po[i + 2] / 255) ** 2.2, pr[i + 2] / 255]; } };
+})();
+if (GROUND) $('credit').textContent += ' Aerial photos: swisstopo SWISSIMAGE.';
+
 /* ---------- sky, sun, haze ---------- */
 // ?theme=christmas: the same valley under snow at dusk, with lights in the trees and a few chalets
-const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
+const XMAS = new URLSearchParams(location.search).get('theme') === 'christmas' && !real;
 // ?theme=alpine: a high pass above the treeline: bare rock, snowfields, a glacier lake and crisp clear light
-const ALPINE = new URLSearchParams(location.search).get('theme') === 'alpine' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
+const ALPINE = new URLSearchParams(location.search).get('theme') === 'alpine' && !real;
 // ?season=spring|summer|autumn|winter (or a number, 0 to 4): a country lane through the year. Each lap is one season: the trees come into
 // blossom and leaf, turn, drop their leaves and stand bare under snow. SEASON is the point in the year the ride starts at.
 // ?theme=cotswolds: a summer lane between dry-stone walls, a honey-stone village and sheep on the wolds, ridden from first light to dusk
-const COTS = new URLSearchParams(location.search).get('theme') === 'cotswolds' && new URLSearchParams(location.search).get('course') !== 'leckhampton';
-const SEASON = COTS ? 1.5001 : (v => v !== null && !XMAS && !ALPINE && new URLSearchParams(location.search).get('course') !== 'leckhampton'
+const COTS = new URLSearchParams(location.search).get('theme') === 'cotswolds' && !real;
+const SEASON = COTS ? 1.5001 : (v => v !== null && !XMAS && !ALPINE && !real
   ? ({ spring: 0.5, summer: 1.5, autumn: 2.55, winter: 3.6 }[v] ?? (parseFloat(v) || 0)) + 0.0001 : null)(new URLSearchParams(location.search).get('season'));
 const uYear = { value: SEASON || 0 }, uSeasTint = { value: new V3(1, 1, 1) }, uSeasDry = { value: 0 }, uFlowers = { value: 0 }, uLitter = { value: 0 }, uLeafFall = { value: 0 }, uGround = { value: 0 }, uPetal = { value: 0 }, uDapple = { value: 0 };
-const SUN_ELEV = XMAS ? 4.5 : ALPINE ? 17 : SEASON ? 14 : 11, SUN_AZ = -24;
+const SUN_ELEV = XMAS ? 4.5 : ALPINE ? 17 : SEASON ? 14 : real && real.sunElev || 11, SUN_AZ = real && real.sunAz != null ? real.sunAz : -24;
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - SUN_ELEV), THREE.MathUtils.degToRad(SUN_AZ));
 const sunFlat = new V3(sunDir.x, 0, sunDir.z).normalize();
 
@@ -395,36 +461,15 @@ scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(XMAS ? 0xa6b4ea : ALPINE ? 0xa9b8ee : 0xa9b8ee, XMAS ? 0x9aa2b6 : ALPINE ? 0x77706a : 0x6b563a, 2.2);
 scene.add(hemi);
 
-/* ---------- course: the invented valley, or a real road built from survey data ---------- */
-const COURSE = new URLSearchParams(location.search).get('course') === 'leckhampton' ? 'leckhampton' : 'valley';
 const YEARLANE = !!SEASON && !COTS, RIDE_ID = YEARLANE ? 'seasons' : COURSE;      // The Four Seasons: built like the valley, but its own place for laps, ghost and log
 // Scenery mode (?scenery): the ride drifts along on its own at a gentle pace with nothing on screen and the weather
 // slowly changing, for leaving on in the background. ?scenery=nobars also hides the handlebars.
 const SCENERY = new URLSearchParams(location.search).get('scenery');
-let real = null;
-if (COURSE !== 'valley') {
-  $('loadmsg').textContent = 'Building Leckhampton Hill…';
-  const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });
-  const DATA = 3;          // bump when the course files change, so browsers don't reuse an old copy
-  await addScript(`assets/${COURSE}.js?v=${DATA}`);
-  await addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {});          // buildings, woods and hedges are optional
-  real = window.RIDE_COURSES[COURSE];
-  real.osm = real.osm || { buildings: [], trees: [], lines: [], woods: '', credit: '' };
-  const wb = Uint8Array.from(atob(real.osm.woods), c => c.charCodeAt(0));
-  real.wood = (x, z) => {                 // is this spot mapped as woodland?
-    const g = real.cells, ix = Math.round((x + real.size / 2) / (real.size / g)), iz = Math.round((z + real.size / 2) / (real.size / g));
-    if (ix < 0 || iz < 0 || ix > g || iz > g) return false;
-    const i = iz * (g + 1) + ix; return ((wb[i >> 3] >> (i & 7)) & 1) === 1;
-  };
-  const raw = Uint8Array.from(atob(real.dem), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
-  real.h = Float32Array.from(q, v => real.demMin + v / 65535 * (real.demMax - real.demMin));     // surveyed ground heights, metres
-  $('credit').textContent = real.credit + ' ' + real.osm.credit;
-}
 // Place is where you ride, season is what the land looks like, weather is the sky on top. Place and season are built
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
-  const PLACE = real ? 'leckhampton' : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = place === 'leckhampton' ? '?course=leckhampton' : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
+  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -561,16 +606,22 @@ else if (ALPINE) for (let i = 0; i < 46; i++) {        // a balcony road cut int
   const r = 430 + 110 * Math.sin(a * 3 + 0.6) + 60 * Math.sin(a * 5 + 2.1);
   ctrl.push(new V3(Math.cos(a) * r, 40 + 16 * Math.sin(a * 2 + 1) + 4 * Math.sin(a * 5), Math.sin(a) * r));
 }
-const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
+// A course with a finish (a climb to the top of a pass) is ridden one way: the road is not joined end to end, and at the
+// finish the lap ends and the ride carries on from the start again. START and FINISH are metres along the road.
+const ONEWAY = !!(real && real.finish);
+const curve = new THREE.CatmullRomCurve3(ctrl, !ONEWAY, 'centripetal');
 curve.arcLengthDivisions = Math.max(4000, ctrl.length * 12);
 const LEN = curve.getLength();
 const N = Math.floor(LEN / 1.5);
 const P = curve.getSpacedPoints(N).slice(0, N);
-const T = P.map((_, i) => new V3().subVectors(P[(i + 1) % N], P[(i - 1 + N) % N]).normalize());
+const T = P.map((_, i) => new V3().subVectors(P[ONEWAY ? Math.min(N - 1, i + 1) : (i + 1) % N], P[ONEWAY ? Math.max(0, i - 1) : (i - 1 + N) % N]).normalize());
 const R = T.map(t => new V3(-t.z, 0, t.x).normalize());
+const START = real ? (real.start ?? 850) : 0;          // Leckhampton: begin on the lane about 150 m below where the hill steepens, not out in the vale
+const LAPLEN = ONEWAY ? Math.min(real.finish, LEN - 60) - START : LEN, FINISH = START + LAPLEN;
+const rideS = s => ONEWAY ? START + (((s - START) % LAPLEN) + LAPLEN) % LAPLEN : ((s % LEN) + LEN) % LEN;     // where on the road a distance ridden puts you
 
 function at(s, out) {
-  const f = (((s % LEN) + LEN) % LEN) / LEN * N;
+  const f = ONEWAY ? Math.min(N - 1.0001, Math.max(0, s / LEN * N)) : (((s % LEN) + LEN) % LEN) / LEN * N;
   const i = Math.floor(f) % N, j = (i + 1) % N, k = f - Math.floor(f);
   out.p.lerpVectors(P[i], P[j], k);
   out.t.lerpVectors(T[i], T[j], k).normalize();
@@ -601,6 +652,15 @@ function nearRoad(x, z) {
   near.side = ex * R[bi].x + ez * R[bi].z;
   return near;
 }
+
+// Tunnels (a pass's course lists them, in metres along the road). Over one the ground keeps the mountain's own shape, and a
+// lined tube carries the road through it, standing a little way out of the hillside at each end, as a portal does.
+const RW = real && real.roadHalf || 3.5;                     // half the road's width: a course can bring a narrow one
+const TUBE = { w: 5.0, wall: 4.6, vault: 2.5, ext: 12 };      // half its width, the height of its walls, the rise of its vault, how far it stands out (m)
+const TUN = real && real.tunnels ? real.tunnels.map(([a, b]) => [Math.round(a / LEN * N), Math.round(b / LEN * N)]) : [];
+const TUN_EXT = Math.round(TUBE.ext / (LEN / N));
+const inTun = (i, pad = 0) => TUN.some(([a, b]) => i >= a - pad && i <= b + pad);
+const inTube = (x, y, z) => { if (!TUN.length) return false; const n = nearRoad(x, z); return !!n && n.d < TUBE.w + 0.8 && inTun(n.i, TUN_EXT) && y < n.y + TUBE.wall + TUBE.vault + 1; };
 
 /* ---------- open country (four seasons) ---------- */
 const OPEN = SEASON ? [[0.12, 0.21, 'lake'], [0.31, 0.42, 'wheat'], [0.51, 0.60, 'meadow'], [0.70, 0.81, 'tree'], [0.90, 1.0, 'rape']] : [];
@@ -663,15 +723,29 @@ function shapeOpen(x, z, h, rd) {                         // the lake's hollow a
   const dl = Math.hypot(x - LONE.x, z - LONE.z); if (dl < 140) h += 7.5 * Math.exp(-((dl / 44) ** 2)) * off;
   return h;
 }
+// a mapped lake: is this point on its water? (a crossing count against the shore)
+function lakeAt(x, z) {
+  if (!real) return null;
+  for (const l of real.lakes) {
+    const [x0, x1, z0, z1] = l.box; if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+    let c = false; const p = l.pts;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < p[j][0] + (z - p[j][1]) / (p[i][1] - p[j][1]) * (p[i][0] - p[j][0])) c = !c;
+    if (c) return l;
+  }
+  return null;
+}
 function terrainH(x, z) {
-  const b = baseH(x, z), n = nearRoad(x, z);
+  let b = baseH(x, z); const n = nearRoad(x, z);
+  if (PEAKS && (!n || n.d > 8)) { const l = lakeAt(x, z); if (l) b = Math.min(b, l.y - 1.6); }      // the lake bed lies under its water
   if (!n) return SEASON ? shapeOpen(x, z, b, 99) : b;
+  if (TUN.length && inTun(n.i)) return b;
   const k = real ? smooth(6, 34, n.d) : ALPINE ? smooth(6.5, 30, n.d) : smooth(9, 62, n.d);     // a real hillside keeps its shape closer to the road
   let h = (n.y - 0.6) * (1 - k) + b * k;
   if (SEASON) h = shapeOpen(x, z, h, n.d);
   return h;
 }
 const TS0 = real ? real.size : 3200;
+const SNOWY = PEAKS ? (real.snow || [1350, 1650]) : [205, 285];       // the high pass: where the snow begins and where it lies everywhere
 if (SEASON) { const W = 384, d = new Uint8Array(W * W * 4); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const v = Math.round(255 * openW((i + 0.5) / W * TS0 - TS0 / 2, (j + 0.5) / W * TS0 - TS0 / 2)); d.set([v, v, v, 255], (j * W + i) * 4); }
   const t = new THREE.DataTexture(d, W, W, THREE.RGBAFormat, THREE.UnsignedByteType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; uOpenT.value = t; }
 const TS = real ? real.size : 3200, TG = real ? real.cells : ALPINE ? 560 : 400, TC = TS / TG, TW = TG + 1;
@@ -693,6 +767,28 @@ function meshH(x, z) {
   const u = fx - ix, v = fz - iz, a = H[iz * TW + ix], b = H[(iz + 1) * TW + ix], c = H[(iz + 1) * TW + ix + 1], d = H[iz * TW + ix + 1];
   return u + v <= 1 ? a + (d - a) * u + (b - a) * v : c + (b - c) * (1 - u) + (d - c) * (1 - v);
 }
+// The grid is coarser than the road is wide: a triangle with a corner up a steep bank can rise through the road and its verge
+// though its corners by the road lie below them. Wherever one does, lower its corners until it lies just under them.
+// (The verge's outer part is meant to run into the ground, so only the road and the inner verge are kept clear.)
+// (Only against the nearest stretch of road: in a hairpin the leg above must not dig a hole under the leg below.)
+{
+  st0.dug = [];                 // samples lowered, pass by pass: the last should be 0
+  for (let pass = 0; pass < 5; pass++) {
+    let moved = 0;
+    for (let i = 0; i < N; i++) for (let o = -RW - 0.7; o <= RW + 0.71; o += 0.7) {
+      if (TUN.length && inTun(i, 2)) break;                                                          // through a tunnel the mountain stays
+      const x = P[i].x + R[i].x * o, z = P[i].z + R[i].z * o, a = Math.abs(o), nr = nearRoad(x, z);
+      if (!nr || Math.min(Math.abs(nr.i - i), N - Math.abs(nr.i - i)) > 8) continue;
+      const over = meshH(x, z) - (P[i].y - (a > RW ? 0.72 * (a - RW) / 3.3 : 0) - 0.06);       // the road, and the verge falling away from it
+      if (over <= 0) continue;
+      const fx = (x + TS / 2) / TC, fz = (z + TS / 2) / TC, ix = Math.min(TG - 1, Math.max(0, Math.floor(fx))), iz = Math.min(TG - 1, Math.max(0, Math.floor(fz)));
+      const k0 = iz * TW + ix, tri = fx - ix + fz - iz <= 1 ? [k0, k0 + TW, k0 + 1] : [k0 + TW + 1, k0 + TW, k0 + 1];      // as meshH splits the cell
+      for (const k of tri) { H[k] -= over + 0.02; tPos[k * 3 + 1] = H[k]; }
+      moved++;
+    }
+    st0.dug.push(moved); if (!moved) break;
+  }
+}
 const tGeo = new THREE.BufferGeometry();
 tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
 tGeo.setAttribute('uv', new THREE.BufferAttribute(tUv, 2));
@@ -701,6 +797,15 @@ if (SEASON) { const ft = new Float32Array(TW * TW * 3); for (let k = 0; k < TW *
 tGeo.computeVertexNormals();
 {
   const nrm = tGeo.attributes.normal.array, col = new THREE.Color();
+  const scree = PEAKS ? new Float32Array(TW * TW) : null;          // the mapped scree, blurred, so its edge is a ragged blend and not a line on the grid
+  if (PEAKS) {
+    for (let k = 0; k < TW * TW; k++) scree[k] = real.rock(tPos[k * 3], tPos[k * 3 + 2]) ? 1 : 0;
+    const tmp = new Float32Array(TW * TW), B = 3;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = ix + d; if (j >= 0 && j < TW) { a += scree[iz * TW + j]; n++; } } tmp[iz * TW + ix] = a / n; }
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = iz + d; if (j >= 0 && j < TW) { a += tmp[j * TW + ix]; n++; } } scree[iz * TW + ix] = a / n; }
+    }
+  }
   const gA = ALPINE ? new THREE.Color(0.95, 0.9, 0.58) : new THREE.Color(0.8, 0.95, 0.7), gB = ALPINE ? new THREE.Color(1.32, 1.02, 0.6) : new THREE.Color(1.3, 1.15, 0.75), white = new THREE.Color(1, 1, 1), tMix = new Float32Array(TW * TW * 2);
   for (let k = 0; k < TW * TW; k++) {
     const x = tPos[k * 3], h = tPos[k * 3 + 1], z = tPos[k * 3 + 2], ny = nrm[k * 3 + 1];
@@ -709,19 +814,33 @@ tGeo.computeVertexNormals();
       rk = Math.max(smooth(0.93, 0.74, ny), smooth(0.5, 0.64, fbm(x / 70 + 31, z / 70 + 17, 3)) * smooth(24, 50, h) * 0.95, smooth(47.5, 44.5, h));     // a gravel beach round the lakes
       sn = Math.max(0,
                     smooth(0.47, 0.56, fbm(x / 48 + 63, z / 48 + 41, 3)) * smooth(0.62, 0.85, ny) * smooth(95, 150, h) * 1.15);
+    } else if (PEAKS) {                                     // a real pass: the mapped scree and rock, turf between the boulders, and old snow lying in the hollows up high
+      const s0 = SNOWY[0];
+      rk = Math.max(smooth(0.9, 0.7, ny), smooth(0.35, 0.8, scree[k] + (fbm(x / 26 + 5, z / 26 + 9, 3) - 0.5) * 0.9) * 0.9);
+      sn = smooth(0.48, 0.58, fbm(x / 60 + 63, z / 60 + 41, 3)) * smooth(0.55, 0.8, ny) * smooth(s0 - 250, s0, h) * 1.15;
     }
-    col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
+    if (GROUND) col.copy(white);                            // the photos carry the colour, and the shade of the gullies
+    else col.copy(gA).lerp(gB, smooth(0.3, 0.7, fbm(x / 45, z / 45, 3))).lerp(white, rk);   // tint the grass, leave rock alone
     if (XMAS) { const d = 0.9 + 0.2 * fbm(x / 30, z / 30, 3); col.setRGB(d, d, d * 1.04); }          // drifts: faint light and shade across the snow
     tCol.set([col.r, col.g, col.b], k * 3); tMix.set([rk, sn], k * 2);
   }
   tGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
   tGeo.setAttribute('aMix', new THREE.BufferAttribute(tMix, 2));
+  if (PEAKS) {             // the mapped glaciers, blurred like the scree so the ice's edge frays into the moraine
+    const ice = new Float32Array(TW * TW), tmp = new Float32Array(TW * TW), B = 2;
+    if (real.ice) for (let k = 0; k < TW * TW; k++) ice[k] = real.ice(tPos[k * 3], tPos[k * 3 + 2]) ? 1 : 0;
+    for (let pass = 0; pass < 2 && real.ice; pass++) {
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = ix + d; if (j >= 0 && j < TW) { a += ice[iz * TW + j]; n++; } } tmp[iz * TW + ix] = a / n; }
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = iz + d; if (j >= 0 && j < TW) { a += tmp[j * TW + ix]; n++; } } ice[iz * TW + ix] = a / n; }
+    }
+    tGeo.setAttribute('aIce', new THREE.BufferAttribute(ice, 1));
+  }
   // Relief that reads from far away: gullies darker, crests lighter, and ridges casting long shadows across distant slopes.
   const shade = new Float32Array(TW * TW);
   for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
     const k = iz * TW + ix, x = tPos[k * 3], h = H[k], z = tPos[k * 3 + 2];
     const around = H[iz * TW + Math.max(ix - 1, 0)] + H[iz * TW + Math.min(ix + 1, TG)] + H[Math.max(iz - 1, 0) * TW + ix] + H[Math.min(iz + 1, TG) * TW + ix];
-    const cav = Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
+    const cav = GROUND ? 1 : Math.min(1.2, Math.max(0.6, 1 - (around - 4 * h) * 0.06));
     tCol[k * 3] *= cav; tCol[k * 3 + 1] *= cav; tCol[k * 3 + 2] *= cav;
     let lit = 1, far = smooth(450, 650, Math.hypot(x, z));
     if (real || ALPINE) { const nr = nearRoad(x, z); far = smooth(120, 220, nr ? nr.d : 999); }       // on a real course the road goes everywhere: bake wherever the live shadows can't reach
@@ -747,11 +866,20 @@ function speckleTex(size, base, spread, count) {
   return t;
 }
 const rockMap = imgTex(imgRock, true);
+if (GROUND) {        // the scans' average brightness, so that as grain they lighten and darken the photos' colour but don't shift it
+  const lum = img => { const [, g] = canvas2d(64, 64); g.drawImage(img, 0, 0, 64, 64); const d = g.getImageData(0, 0, 64, 64).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += ((d[i] / 255) ** 2.2 + (d[i + 1] / 255) ** 2.2 + (d[i + 2] / 255) ** 2.2) / 3; return a / (d.length / 4); };
+  GROUND.grassLum = lum(imgGrass); GROUND.rockLum = lum(imgRock);
+}
 const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: imgTex(imgGrass, true), normalMap: imgTex(imgGrassN), roughness: 1 });
 terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the steeps, snow up high; a second, larger sample hides the tiling
   s.uniforms.uRock = { value: rockMap }; s.uniforms.uSunAmt = uSunAmt;
-  s.vertexShader = 'attribute vec2 aMix; attribute float aShade; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMix = aMix; vShade = aShade; vTP = position; vTN = normal;');
-  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + s.fragmentShader.replace('#include <map_fragment>', `
+  if (GROUND) { s.uniforms.uOrtho = { value: GROUND.ortho }; s.uniforms.uRelief = { value: GROUND.relief }; }
+  s.vertexShader = 'attribute vec2 aMix; attribute float aShade; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (PEAKS ? 'attribute float aIce; varying float vIce;\n' : '') + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMix = aMix; vShade = aShade; vTP = position; vTN = normal;' + (PEAKS ? ' vIce = aIce;' : ''));
+  if (GROUND) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    { vec2 dg = (texture2D(uRelief, vTP.xz / ${TS.toFixed(1)} + 0.5).rg - 0.5) / 0.3;         // the 2 m survey's crags and gullies, on the 10 m mesh
+      normal = normalize(normal + (viewMatrix * vec4(-dg.x, 0., -dg.y, 0.)).xyz); }`);
+  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (GROUND ? 'uniform sampler2D uOrtho, uRelief;\n' : '') + (PEAKS ? 'varying float vIce;\n' : '') + s.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.42, iceAmt);').replace('#include <map_fragment>', `
+    float iceAmt = 0.;
     vec3 gc = mix(texture2D(map, vMapUv).rgb, texture2D(map, vMapUv * 0.137).rgb, 0.15);
     gc = mix(gc, vec3(gc.g * 0.6, gc.g * 1.05, gc.g * 0.35), 0.4);                       // lean the bare ground toward the grass colour, so the meadow's edge doesn't show
     vec3 r1 = texture2D(uRock, vMapUv * 0.3).rgb, r2 = texture2D(uRock, vMapUv * 0.041).rgb, r3 = texture2D(uRock, vMapUv * 0.009).rgb;
@@ -759,7 +887,7 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
     vec3 rc = mix(r1, r2, 0.4) * (0.35 + l2 * 1.2 + l3 * 1.6);                          // light and dark bands across whole rock faces
     float rockAmt = smoothstep(0.3, 0.7, vMix.x + (l2 - 0.3) * 0.9);                     // ragged edges where grass gives way to rock
     float snowAmt = smoothstep(0.35, 0.65, vMix.y + (l3 - 0.3) * 0.8);
-    ${ALPINE ? `{                                          // cliffs: sample the rock from three sides so it never stretches, with strata; snow decided per pixel, so its edge is crisp
+    ${ALPINE || PEAKS ? `{                                          // cliffs: sample the rock from three sides so it never stretches, with strata; snow decided per pixel, so its edge is crisp
       vec3 tn = normalize(vTN), bw = pow(abs(tn), vec3(5.)); bw /= bw.x + bw.y + bw.z;
       #define TRI(sc) (texture2D(uRock, vTP.zy * sc).rgb * bw.x + texture2D(uRock, vTP.xz * sc).rgb * bw.y + texture2D(uRock, vTP.xy * sc).rgb * bw.z)
       vec3 t1 = TRI(0.085), t2 = TRI(0.0125), t3 = TRI(0.0027);
@@ -768,10 +896,31 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
       rc *= 0.88 + 0.2 * smoothstep(-0.5, 0.5, sin(vTP.y * 0.11 + m3 * 7. + m2 * 3.));                  // beds of rock, tilted and broken
       rc *= mix(0.5, 1.08, smoothstep(0.16, 0.36, dot(t1, vec3(0.333)) * 0.5 + m2 * 0.5));                 // cracks and joints, dark
       rc = mix(rc, vec3(dot(rc, vec3(0.333))) * vec3(0.95, 0.95, 1.0), 0.65);
-      float sh = smoothstep(205., 285., vTP.y + (m3 - 0.3) * 150. + (m2 - 0.3) * 40.);
+      float sh = smoothstep(${SNOWY[0].toFixed(1)}, ${SNOWY[1].toFixed(1)}, vTP.y + (m3 - 0.3) * 150. + (m2 - 0.3) * 40.);
       float ss = smoothstep(0.14, 0.4, tn.y + (m2 - 0.3) * 0.7 + (dot(t1, vec3(0.333)) - 0.3) * 0.3);
       snowAmt = max(sh * ss, snowAmt * step(tn.y, 2.));
       rockAmt = max(rockAmt, smoothstep(0.78, 0.6, tn.y + (m2 - 0.33) * 0.4));
+      ${GROUND ? `{                                        // the ground's colour from the aerial photos; the scans give it grain, more of it close by
+        vec2 gu = vTP.xz / ${TS.toFixed(1)} + 0.5;
+        vec3 oc = texture2D(uOrtho, gu).rgb, ob = texture2D(uOrtho, gu, 4.).rgb;
+        float turf = smoothstep(0.3, 0.7, texture2D(uRelief, gu).b + (l2 - 0.3) * 0.8), steep = smoothstep(0.72, 0.5, tn.y);
+        float gd = dot(texture2D(map, vMapUv).rgb, vec3(0.333)) / ${GROUND.grassLum.toFixed(4)};
+        float rd = dot(mix(t1, t2, 0.4), vec3(0.333)) / ${GROUND.rockLum.toFixed(4)} * mix(0.6, 1.05, smoothstep(0.16, 0.36, dot(t1, vec3(0.333)) * 0.5 + m2 * 0.5));
+        vec3 base = mix(oc, vec3(dot(ob, vec3(0.333))) * vec3(1.02, 1.0, 0.96), steep * 0.8);             // a cliff is a smear in a photo taken from above
+        base = mix(base, vec3(0.11, 0.11, 0.105), (1. - smoothstep(0.012, 0.05, dot(base, vec3(0.333)))) * 0.7 * (1. - turf));      // the bare rock the photos' deep shadows hide
+        float bl = dot(base, vec3(0.333));
+        base = max(vec3(0.), mix(vec3(bl), base, 1.2)) * pow(bl, 0.2) * 0.8;          // the photos are toned for the eye: give back the depth of the colours
+        float near = 1. - smoothstep(30., 700., distance(vTP, cameraPosition));
+        base *= pow(mix(rd, gd, turf * (1. - steep)), 1.4 * (0.35 + 0.65 * near));
+        // A glacier: the photo's ice (its crevasses, dirt bands and meltwater), lifted toward the white of ice and cooled where
+        // it is clean, with none of the rock's grain; it shines a little in the low sun
+        iceAmt = smoothstep(0.25, 0.65, vIce + (m2 - 0.33) * 0.5);
+        float il = dot(oc, vec3(0.333)), clean = smoothstep(0.18, 0.5, il);
+        vec3 ic = mix(oc, vec3(il), 0.45) * mix(vec3(0.9, 0.88, 0.85), vec3(0.93, 0.98, 1.06), clean);
+        ic *= 0.55 + 0.75 * pow(il, 0.55);
+        base = mix(base, ic, iceAmt); snowAmt *= 1. - iceAmt;
+        gc = rc = base; rockAmt = 0.;
+      }` : ''}
     }` : ''}
     diffuseColor.rgb *= mix(mix(gc, rc, rockAmt), ${XMAS ? 'vec3(0.66, 0.70, 0.78)' : 'vec3(0.92)'}, snowAmt) * mix(1., vShade, uSunAmt);`);
 };
@@ -807,8 +956,63 @@ if (SEASON) { const prev = terrainMat.onBeforeCompile;      // wheat: soil, gree
       }`);
   }; }
 seasTint(terrainMat); litterize(terrainMat, 'terrain'); snowify(terrainMat, 'ground');
-const terrain = new THREE.Mesh(tGeo, terrainMat);
-terrain.receiveShadow = true; terrain.castShadow = true;
+// The ground in tiles that share its vertices, so a tile out of sight, or beyond the reach of the shadows, is not drawn.
+// The tunnels in GLSL: whether a point is inside a tube (x), how deep inside, from its mouths (y), and how far along it (z);
+// tunnelLight gives the light there: dim, with a pool under each lamp. The ground is cut away wherever it reaches into a tube.
+const TUNNEL_GLSL = !TUN.length ? '' : (() => {
+  const f = v => v.toFixed(2), segs = [], ys = [], parts = [];
+  for (const [a0, b0] of TUN) {
+    const a = Math.max(0, a0 - TUN_EXT), b = Math.min(N - 1, b0 + TUN_EXT), k0 = segs.length; let len = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let i = a; i < b; i += 4) {
+      const j = Math.min(b, i + 4), d = P[i].distanceTo(P[j]);
+      segs.push([P[i].x, P[i].z, P[j].x, P[j].z]); ys.push([P[i].y, P[j].y, len, len + d]); len += d;
+      x0 = Math.min(x0, P[i].x, P[j].x); x1 = Math.max(x1, P[i].x, P[j].x); z0 = Math.min(z0, P[i].z, P[j].z); z1 = Math.max(z1, P[i].z, P[j].z);
+    }
+    const m = TUBE.w + 1;
+    parts.push(`if (p.x > ${f(x0 - m)} && p.x < ${f(x1 + m)} && p.z > ${f(z0 - m)} && p.z < ${f(z1 + m)}) for (int k = ${k0}; k < ${segs.length}; k++) tubeSeg(p, k, ${f(len)}, r);`);
+  }
+  return `
+    const vec4 TUNS[${segs.length}] = vec4[](${segs.map(q => `vec4(${q.map(f)})`).join(', ')});
+    const vec4 TUNY[${ys.length}] = vec4[](${ys.map(q => `vec4(${q.map(f)})`).join(', ')});
+    void tubeSeg(vec3 p, int k, float len, inout vec3 r) {
+      vec4 sg = TUNS[k]; vec2 d = sg.zw - sg.xy; float h = clamp(dot(p.xz - sg.xy, d) / max(dot(d, d), 1e-4), 0., 1.), l = length(p.xz - sg.xy - d * h);
+      if (l > ${f(TUBE.w + 0.25)}) return;
+      vec4 yy = TUNY[k]; float y = mix(yy.x, yy.y, h), s = mix(yy.z, yy.w, h);
+      if (p.y < y - 0.3 || p.y > y + ${f(TUBE.wall)} + ${f(TUBE.vault)} * sqrt(max(0., 1. - l * l / ${f(TUBE.w * TUBE.w)})) + 0.25) return;
+      r = vec3(1., max(r.y, smoothstep(${f(TUBE.ext)}, ${f(TUBE.ext + 30)}, min(s, len - s))), s);
+    }
+    vec3 tunnelAt(vec3 p) { vec3 r = vec3(0.); ${parts.join('\n')} return r; }
+    vec3 tunnelLight(vec3 p) {
+      vec3 t = tunnelAt(p); if (t.x < 0.5) return vec3(1.);
+      float g = pow(0.5 + 0.5 * cos(t.z * 6.2832 / 14.), 3.);
+      return mix(vec3(1.), vec3(0.1, 0.1, 0.11) + vec3(1., 0.86, 0.66) * 0.75 * g, t.y);
+    }
+  `;
+})();
+if (TUN.length) { const prev = terrainMat.onBeforeCompile;
+  terrainMat.onBeforeCompile = (sh, r) => { prev(sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', TUNNEL_GLSL + '\nvoid main() {').replace('#include <clipping_planes_fragment>', 'if (tunnelAt(vTP).x > 0.5) discard;\n#include <clipping_planes_fragment>'); };
+}
+const terrain = new THREE.Group();
+{
+  const TT = 8;
+  for (let tz = 0; tz < TT; tz++) for (let tx = 0; tx < TT; tx++) {
+    const i0 = Math.floor(tx * TG / TT), i1 = Math.floor((tx + 1) * TG / TT), j0 = Math.floor(tz * TG / TT), j1 = Math.floor((tz + 1) * TG / TT);
+    const idx = new Uint32Array((i1 - i0) * (j1 - j0) * 6); let q = 0, lo = 1e9, hi = -1e9;
+    for (let iz = j0; iz < j1; iz++) for (let ix = i0; ix < i1; ix++) {
+      const a = iz * TW + ix, b = a + TW, c = b + 1, d = a + 1;
+      idx[q++] = a; idx[q++] = b; idx[q++] = d; idx[q++] = b; idx[q++] = c; idx[q++] = d;
+    }
+    for (let iz = j0; iz <= j1; iz++) for (let ix = i0; ix <= i1; ix++) { const h = H[iz * TW + ix]; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    const g = new THREE.BufferGeometry();
+    for (const [n, a] of Object.entries(tGeo.attributes)) g.setAttribute(n, a);
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    g.boundingBox = new THREE.Box3(new V3(-TS / 2 + i0 * TC, lo - 2, -TS / 2 + j0 * TC), new V3(-TS / 2 + i1 * TC, hi + 2, -TS / 2 + j1 * TC));
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(g, terrainMat); m.receiveShadow = m.castShadow = true; terrain.add(m);
+  }
+  tGeo.setIndex(null);         // its triangles now live in the tiles
+}
 scene.add(terrain);
 if (SEASON) {                                               // the lake beside the lane: still water that holds the sky, and ice in winter
   const lp = [], li = [], NA = 100, NB2 = 30, vid = (a, b) => a * (NB2 + 1) + b, ev = [];
@@ -833,7 +1037,7 @@ if (SEASON) {                                               // the lake beside t
   snowify(lakeMat, 'lake');
   const lake = new THREE.Mesh(lg, lakeMat); lake.receiveShadow = true; lake.frustumCulled = false; scene.add(lake);
 }
-if (ALPINE) {                                               // the glacier lake: milky turquoise, still enough to hold the sky
+if (ALPINE || PEAKS) {                                      // the glacier lake: milky turquoise, still enough to hold the sky
   const lakeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0, envMapIntensity: 1.3 });
   lakeMat.onBeforeCompile = sh => {                       // pale and milky in the shallows, deep teal out in the middle, with a faint breeze on it
     sh.uniforms.uTime = uTime;
@@ -844,21 +1048,32 @@ if (ALPINE) {                                               // the glacier lake:
       diffuseColor.rgb *= lc * (0.92 + 0.16 * rip);`);
   };
   snowify(lakeMat, 'lake');
-  const lake = new THREE.Mesh(new THREE.RingGeometry(700, 1300, 96, 1), lakeMat);
-  lake.rotation.x = -Math.PI / 2; lake.position.y = 44; lake.receiveShadow = true; scene.add(lake);
+  if (ALPINE) {
+    const lake = new THREE.Mesh(new THREE.RingGeometry(700, 1300, 96, 1), lakeMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.y = 44; lake.receiveShadow = true; scene.add(lake);
+  } else for (const l of real.lakes) {                    // the mapped lakes, each at the level of its own water
+    const lake = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(l.pts.map(([x, z]) => new THREE.Vector2(x, -z)))), lakeMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.y = l.y; lake.receiveShadow = true; scene.add(lake);
+  }
   const pm = new THREE.Matrix4();
   // boulders fallen from the cliffs, scattered over the turf
   const bg = new THREE.IcosahedronGeometry(1, 1), bp = bg.attributes.position;
   for (let i = 0; i < bp.count; i++) { const k = 0.72 + 0.5 * fbm(bp.getX(i) * 1.7 + 3, bp.getY(i) * 1.7 + bp.getZ(i) * 2.3, 2); bp.setXYZ(i, bp.getX(i) * k, bp.getY(i) * k * 0.75, bp.getZ(i) * k); }
   bg.computeVertexNormals();
-  const NB = 1500, rocks = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ map: rockMap, color: 0xe4e8f0, roughness: 1, flatShading: true }), NB);
+  const NB = 1500, rocks = new THREE.InstancedMesh(bg, new THREE.MeshStandardMaterial({ map: rockMap, color: 0xe4e8f0, roughness: 1, flatShading: true }), NB), bc = new THREE.Color();
+  const granite = GROUND && (() => { const [, g] = canvas2d(32, 32); g.drawImage(imgRock, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data, m = [0, 0, 0];      // the scan's brown, turned to the pale grey of the Gotthard granite
+    for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) m[c] += (d[i + c] / 255) ** 2.2 / 1024;
+    return [0.2, 0.195, 0.18].map((v, c) => v / m[c]); })();
+  if (granite) rocks.material.color.set(0xffffff);
   const bq = new THREE.Quaternion(), be = new THREE.Euler(), bs3 = new V3(), bps = new V3(); let bn = 0;
   for (let t = 0; t < 40000 && bn < NB; t++) {
     const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, d = 7 + Math.pow(rnd(), 1.7) * 150, x = P[i].x + R[i].x * d * sd, z = P[i].z + R[i].z * d * sd;
     const nr = nearRoad(x, z); if (!nr || nr.d < 6.5) continue;
-    if (fbm(x / 55 + 11, z / 55 + 29, 3) < 0.5) continue;                 // in drifts, not evenly
-    const y = meshH(x, z); if (y < 46) continue;
+    if (real && real.ice && real.ice(x, z)) continue;                                // not on the glaciers
+    if (GROUND ? rnd() < GROUND.at(x, z)[3] * 0.85 : fbm(x / 55 + 11, z / 55 + 29, 3) < (PEAKS && real.rock(x, z) ? 0.38 : 0.5)) continue;     // in drifts, not evenly; thickest on the scree
+    const y = meshH(x, z); if (ALPINE ? y < 46 : lakeAt(x, z) || real.wood(x, z)) continue;
     const sz = 0.25 + Math.pow(rnd(), 3) * 2.6;
+    if (granite) { const v = 0.75 + rnd() * 0.4; rocks.setColorAt(bn, bc.setRGB(granite[0] * v, granite[1] * v, granite[2] * v, THREE.LinearSRGBColorSpace)); }
     rocks.setMatrixAt(bn++, pm.compose(bps.set(x, y + sz * 0.12, z), bq.setFromEuler(be.set(rnd() * 0.5, rnd() * 6.28, rnd() * 0.5)), bs3.set(sz * (0.8 + rnd() * 0.5), sz * (0.6 + rnd() * 0.4), sz * (0.8 + rnd() * 0.5))));
   }
   snowify(rocks.material, 'ground');
@@ -867,21 +1082,38 @@ if (ALPINE) {                                               // the glacier lake:
 
 /* ---------- road ---------- */
 const TILES = Math.round(LEN / 12);
-function strip(offA, dyA, offB, dyB, uA, uB, vTiles) {
-  const pos = new Float32Array((N + 1) * 6), uv = new Float32Array((N + 1) * 4), idx = new Uint32Array(N * 6);
-  for (let i = 0; i <= N; i++) {
+// keep(i), if given, says whether the stretch from P[i] to the next point belongs to this strip
+function strip(offA, dyA, offB, dyB, uA, uB, vTiles, keep) {
+  const M = ONEWAY ? N - 1 : N;          // a one-way road has two ends; a loop closes on itself
+  const pos = new Float32Array((M + 1) * 6), uv = new Float32Array((M + 1) * 4), idx = [];
+  for (let i = 0; i <= M; i++) {
     const j = i % N, p = P[j], r = R[j];
     pos.set([p.x + r.x * offA, p.y + dyA, p.z + r.z * offA, p.x + r.x * offB, p.y + dyB, p.z + r.z * offB], i * 6);
     uv.set([uA, i / N * vTiles, uB, i / N * vTiles], i * 4);
-    if (i < N) idx.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], i * 6);
+    if (i < M && (!keep || keep(j))) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setIndex(new THREE.BufferAttribute(Uint32Array.from(idx), 1));
   g.computeVertexNormals();
   return g;
 }
+// What the road is paved with at each P[i]: 0 tarmac, 1 granite setts. A course gives its surface as runs starting at a control point.
+const SETT_COURSE = !!(real && real.surface && real.surface.some(r => r[1] === 'sett'));
+// Photo-scanned small setts laid in segmental arcs (Poly Haven "Patterned Cobblestone", CC0, 2.5 m square), the way the Tremola is paved.
+// Without them (a page opened straight from disk can't read them) the whole road is tarmac.
+const [imgSett, imgSettN, imgSettA] = SETT_COURSE ? (await (await courseExtras).sett).map(i => i && readable(i) ? i : null) : [];
+const surfAt = new Uint8Array(N);
+if (imgSett && imgSettN && imgSettA) {
+  const runs = real.surface, n = ctrl.length - (ONEWAY ? 1 : 0);
+  for (let i = 0, r = 0; i < N; i++) {
+    const k = curve.getUtoTmapping(i / N) * n;                   // P[i] as a position among the control points
+    while (r + 1 < runs.length && runs[r + 1][0] <= k) r++;
+    surfAt[i] = runs[r][1] === 'sett' ? 1 : 0;
+  }
+}
+st0.sett = Math.round(surfAt.reduce((a, b) => a + b, 0) * LEN / N);
 function asphaltTex() {
   const W = 1024, Hh = 2048, [c, g] = canvas2d(W * 2, Hh * 2);
   g.scale(2, 2);
@@ -904,8 +1136,8 @@ function asphaltTex() {
     g.stroke();
   }
   g.fillStyle = 'rgba(224,220,206,0.92)';              // paint
-  g.fillRect(36, 0, 16, Hh); g.fillRect(972, 0, 16, Hh); g.fillRect(505, 0, 14, Hh / 3);
-  for (let i = 0; i < 6000; i++) {                     // worn paint
+  if (!(real && real.unmarked)) { g.fillRect(36, 0, 16, Hh); g.fillRect(972, 0, 16, Hh); g.fillRect(505, 0, 14, Hh / 3); }     // a narrow mountain road has no lines
+  if (!(real && real.unmarked)) for (let i = 0; i < 6000; i++) {                     // worn paint
     const s = 1 + rnd() * 3;
     g.fillStyle = 'rgba(72,72,76,0.7)'; g.fillRect([36, 972, 505][i % 3] + rnd() * 16, rnd() * Hh, s, s * (1 + rnd() * 3));
   }
@@ -924,7 +1156,7 @@ function asphaltTex() {
   t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
   return t;
 }
-function wetTex() {   // roughness: mostly damp, with glassy standing water in the ruts and at the edges
+function wetTex() {   // roughness in the wet: mostly damp, with glassy standing water in the ruts and at the edges
   const S = 512, [c, g] = canvas2d(S, S);
   g.fillStyle = '#bdbdbd'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 26; i++) {
@@ -941,12 +1173,12 @@ function wetTex() {   // roughness: mostly damp, with glassy standing water in t
 }
 const asphaltMap = asphaltTex();
 const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);
-const road = new THREE.Mesh(strip(-3.5, 0, 3.5, 0, 0, 1, TILES),
+const road = new THREE.Mesh(strip(-RW, 0, RW, 0, 0, 1, TILES, i => !surfAt[i]),
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
 const roadGrey = { value: 0 };
-road.material.onBeforeCompile = s => {      // rain rings: each small cell of road gets a ripple that spreads and fades
+function roadFx(s) {      // rain rings: each small cell of road gets a ripple that spreads and fades
   s.uniforms.uTime = uTime; s.uniforms.uRain = rainU.uRain; s.uniforms.uRoadGrey = roadGrey;
   s.vertexShader = 'varying vec3 vWp;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
   s.fragmentShader = `uniform float uTime, uRain, uRoadGrey; varying vec3 vWp;
@@ -957,14 +1189,120 @@ road.material.onBeforeCompile = s => {      // rain rings: each small cell of ro
       vec2 d = f - (vec2(h1, h2) - 0.5) * 0.24; float r = length(d) + 1e-4, R = life * 0.36;
       return d / r * sin((r - R) * 60.) * exp(-pow((r - R) * 14., 2.)) * (1. - life);
     }
-  ` + s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  ` + s.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    roughnessFactor = mix(0.92, roughnessFactor, clamp((1. - roughness) / 0.68, 0., 1.)${TUN.length ? ' * (1. - tunnelAt(vWp).x)' : ''});     // the damp ruts and standing water only as the weather wets the road (the sun's roughness is 1: dry)`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     if (uRain > 0.01) {
       vec2 rp = rip(vWp.xz * 3.2, uTime) + rip(vWp.xz * 2.1 + 13.7, uTime * 0.9 + 3.);
-      normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
+      normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition))${TUN.length ? ' * (1. - tunnelAt(vWp).x)' : ''});
     }`).replace('#include <tonemapping_fragment>', `{ vec3 c = gl_FragColor.rgb; float bl = clamp((c.b - max(c.r, c.g)) / max(c.b, 1e-4) * 4., 0., 1.);   // tarmac in shade picks up the blue of the sky: pull it back to grey
       gl_FragColor.rgb = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.0, 1.0, 1.06), bl * uRoadGrey); }
-    #include <tonemapping_fragment>`);
-};
+    #include <tonemapping_fragment>`).replace('void main() {', TUNNEL_GLSL + '\nvoid main() {');
+  if (TUN.length) s.fragmentShader = s.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb *= tunnelLight(vWp);\n#include <tonemapping_fragment>');
+}
+road.material.onBeforeCompile = roadFx;
+const roads = [road.material];        // every road surface, for the weather to wet
+
+// The tunnels' tubes: a raised walk each side, walls painted pale to head height, a vault of sprayed concrete with a lamp
+// every 14 m along its crown, and a portal at each end where the tube stands out of the hillside.
+if (TUN.length) {
+  const W = TUBE.w, WL = TUBE.wall, VA = TUBE.vault, prof = [[-RW + 0.05, -0.05, 0.5], [-RW + 0.05, 0.2, 0.5], [-W, 0.2, 0.5], [-W, 0.2, 0.9], [-W, 3.0, 0.9], [-W, 3.0, 0.42]];
+  for (let k = 0; k <= 14; k++) { const t = Math.PI * (1 - k / 14); prof.push([W * Math.cos(t), WL + VA * Math.sin(t), 0.36]); }
+  prof.splice(6, 0, [-W, WL, 0.42]); prof.push([W, 3.0, 0.42], [W, 3.0, 0.9], [W, 0.2, 0.9], [W, 0.2, 0.5], [RW - 0.05, 0.2, 0.5], [RW - 0.05, -0.05, 0.5]);
+  const [cc, cg] = canvas2d(256, 256);          // sprayed concrete, 4 m to the tile
+  cg.fillStyle = '#8d8a84'; cg.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) { const l = 110 + (rnd() - 0.5) * 70 | 0; cg.fillStyle = `rgba(${l},${l - 3},${l - 8},0.35)`; cg.beginPath(); cg.arc(rnd() * 256, rnd() * 256, 1 + rnd() * 6, 0, 7); cg.fill(); }
+  for (let i = 0; i < 40; i++) { cg.fillStyle = `rgba(40,36,32,${0.05 + rnd() * 0.08})`; cg.fillRect(rnd() * 256, 0, 2 + rnd() * 10, 256); }      // seepage and soot
+  const ct = new THREE.CanvasTexture(cc); ct.wrapS = ct.wrapT = THREE.RepeatWrapping; ct.repeat.set(0.25, 0.25); ct.colorSpace = THREE.SRGBColorSpace; ct.anisotropy = MAX_ANISO;
+  const tubeMat = new THREE.MeshStandardMaterial({ map: ct, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  tubeMat.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vWp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = 'varying vec3 vWp;\n' + TUNNEL_GLSL + sh.fragmentShader.replace('#include <tonemapping_fragment>', 'if (gl_FrontFacing) gl_FragColor.rgb *= tunnelLight(vWp);\n#include <tonemapping_fragment>');
+  };
+  const pos = [], uv = [], colr = [], idx = [], lamps = [], portal = [];
+  const at3 = (i, lat, h) => new V3(P[i].x + R[i].x * lat, P[i].y + h, P[i].z + R[i].z * lat);
+  for (const [a0, b0] of TUN) {
+    const a = Math.max(0, a0 - TUN_EXT), b = Math.min(N - 1, b0 + TUN_EXT), rings = [];
+    for (let i = a; i < b; i += 2) rings.push(i); rings.push(b);
+    let sAlong = 0;
+    rings.forEach((i, r) => {
+      if (r) sAlong += P[i].distanceTo(P[rings[r - 1]]);
+      let u = 0;
+      prof.forEach(([lat, h, c], k) => {
+        if (k) u += Math.hypot(lat - prof[k - 1][0], h - prof[k - 1][1]);
+        const v = at3(i, lat, h); pos.push(v.x, v.y, v.z); uv.push(u, sAlong); colr.push(c, c * 0.99, c * 0.96);
+      });
+      if (r) { const n = prof.length, o0 = (pos.length / 3) - 2 * n, o1 = o0 + n; for (let k = 0; k < n - 1; k++) idx.push(o0 + k, o1 + k, o0 + k + 1, o1 + k, o1 + k + 1, o0 + k + 1); }
+    });
+    for (let s = 14 * Math.ceil(TUBE.ext / 14); s < sAlong - TUBE.ext; s += 14) {       // the lamps, along the crown where the light's pools are
+      let acc = 0, r = 1; while (r < rings.length - 1 && acc + P[rings[r]].distanceTo(P[rings[r - 1]]) < s) { acc += P[rings[r]].distanceTo(P[rings[r - 1]]); r++; }
+      lamps.push(rings[r - 1]);
+    }
+    portal.push([a, 1], [b, -1]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const tube = new THREE.Mesh(g, tubeMat); tube.receiveShadow = true; tube.castShadow = true; scene.add(tube);
+  const lampG = mergeGeometries(lamps.map(i => new THREE.BoxGeometry(0.5, 0.12, 1.2).applyMatrix4(new THREE.Matrix4().makeRotationY(Math.atan2(T[i].x, T[i].z))).translate(P[i].x, P[i].y + WL + VA - 0.12, P[i].z)));
+  if (lampG) scene.add(new THREE.Mesh(lampG, new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.7, 2.0) })));
+  // the portals: a concrete face round the tube's mouth, a little proud of the hillside
+  const sh = new THREE.Shape([[-W - 1.6, -1.5], [W + 1.6, -1.5], [W + 1.6, WL + VA + 1.4], [-W - 1.6, WL + VA + 1.4]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const hole = new THREE.Path(); hole.moveTo(-W, -1.5); hole.lineTo(-W, WL); for (let k = 0; k <= 16; k++) { const t = Math.PI * (1 - k / 16); hole.lineTo(W * Math.cos(t), WL + VA * Math.sin(t)); } hole.lineTo(W, -1.5); sh.holes.push(hole);
+  const face = new THREE.ExtrudeGeometry(sh, { depth: 0.6, bevelEnabled: false });
+  const pm = new THREE.MeshStandardMaterial({ color: 0xb9b5ac, roughness: 0.9, map: ct });
+  for (const [i, dir] of portal) {
+    const m = new THREE.Mesh(face, pm), t = T[i];
+    m.position.copy(P[i]); m.rotation.y = Math.atan2(t.x, t.z) + (dir > 0 ? Math.PI : 0); m.castShadow = m.receiveShadow = true; scene.add(m);
+  }
+}
+
+// Granite setts. The scan's dark, mixed stones are recoloured to the pale grey Gotthard granite, and its dark joints are
+// filled with grit, as on the Tremola; only the deepest cracks stay dark.
+function settTex() {
+  const S = imgSett.width, [c, g] = canvas2d(S, S), [, ga] = canvas2d(S, S);
+  g.drawImage(imgSett, 0, 0); ga.drawImage(imgSettA, 0, 0);
+  const im = g.getImageData(0, 0, S, S), d = im.data, ao = ga.getImageData(0, 0, S, S).data;
+  const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, GRIT = [112, 108, 100], TINT = [-6, 2, -2];
+  for (let i = 0; i < d.length; i += 4) {
+    const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const stone = ss(150, 210, ao[i]), grit = 0.6 * ss(105, 165, ao[i]);                    // AO marks the joints
+    const k = 138 * (1 + (l / 80 - 1) * 0.7);                                                // the stones' own light and dark, a little evened out
+    for (let ch = 0; ch < 3; ch++) {
+      const v = d[i + ch], joint = v * 1.35 + (GRIT[ch] * (0.8 + l / 400) - v * 1.35) * grit;
+      d[i + ch] = joint + (k + (v - l) * 0.12 + TINT[ch] - joint) * stone;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+  return t;
+}
+if (st0.sett) {
+  const SETT_M = 2.5, maps = [settTex(), imgTex(imgSettN), imgTex(imgSettA)];
+  for (const t of maps) t.repeat.set(7 / SETT_M, 1);
+  // Each stretch of setts gets its own vertices, with v counted from a whole tile, so the texture stays sharp kilometres from the start.
+  const g = strip(-RW, 0, RW, 0, 0, 1, LEN / SETT_M, i => surfAt[i]).toNonIndexed(), uv = g.attributes.uv;
+  for (let t = 0; t < uv.count; t += 3) { const b = Math.floor(Math.min(uv.getY(t), uv.getY(t + 1), uv.getY(t + 2))); for (let k = t; k < t + 3; k++) uv.setY(k, uv.getY(k) - b); }
+  const mat = new THREE.MeshStandardMaterial({ map: maps[0], normalMap: maps[1], normalScale: new THREE.Vector2(1.3, 1.3), aoMap: maps[2], aoMapIntensity: 0.7, roughnessMap: maps[2], roughness: 1, metalness: 0, envMapIntensity: 1 });
+  mat.onBeforeCompile = s => {
+    roadFx(s);
+    s.vertexShader = 'varying float vRu;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRu = uv.x;');
+    s.fragmentShader = `varying float vRu;
+      float stH(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+      float stN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(stH(i), stH(i + vec2(1, 0)), f.x), mix(stH(i + vec2(0, 1)), stH(i + vec2(1, 1)), f.x), f.y); }
+      ` + s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      float stJ = 1. - smoothstep(0.55, 0.8, texture2D(aoMap, vAoMapUv).r);                        // 1 in a joint
+      float stE = smoothstep(0.36, 0.48, abs(vRu - 0.5));                                           // the edges, where the wheels never go
+      float stT = exp(-pow((abs(vRu - 0.5) - 0.2) / 0.07, 2.));                                       // the wheel tracks
+      float stM = stN(vWp.xz * 0.11) * 0.6 + stN(vWp.xz * 0.43 + 7.) * 0.4;                            // big patches the tile can't show, so it doesn't look repeated
+      diffuseColor.rgb *= (0.86 + 0.26 * stM) * mix(vec3(1.), vec3(1.03, 1.0, 0.95), stN(vWp.xz * 0.07 + 3.)) * (1. - 0.1 * stE);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.075, 0.025), stJ * smoothstep(0.35, 0.75, stN(vWp.xz * 1.3) * (0.4 + 0.8 * stE)));   // grass in the joints, most of it at the edges
+      diffuseColor.rgb *= 1. - 0.08 * stT * (1. - stJ);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor *= 1. - 0.22 * stT * (1. - stJ);');      // the stones in the wheel tracks are worn smooth
+  };
+  const setts = new THREE.Mesh(g, mat); setts.receiveShadow = true; scene.add(setts); roads.push(mat);
+}
 
 function shoulderTex() {
   const [c, g] = canvas2d(512, 512);
@@ -982,8 +1320,17 @@ function shoulderTex() {
 }
 litterize(road.material, 'road'); snowify(road.material, 'road');
 const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
+if (GROUND) shoulderMat.onBeforeCompile = sh => {      // on a pass the verge is the meadow beside it, as the photos show it: gravel only at the road's edge
+  sh.uniforms.uOrtho = { value: GROUND.ortho };
+  sh.vertexShader = 'varying vec3 vWp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  sh.fragmentShader = 'uniform sampler2D uOrtho; varying vec3 vWp;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    { vec3 oc = texture2D(uOrtho, vWp.xz / ${TS.toFixed(1)} + 0.5).rgb; float bl = dot(oc, vec3(0.333));
+      vec3 turf = max(vec3(0.), mix(vec3(bl), oc, 1.2)) * pow(bl, 0.2) * 0.8;                  // graded as the ground is
+      float grain = pow(dot(diffuseColor.rgb, vec3(0.333)) / 0.06, 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 1.3, turf * clamp(grain, 0.6, 1.4), smoothstep(0.06, 0.2, vMapUv.x)); }`);
+};
 litterize(shoulderMat, 'ground'); snowify(shoulderMat, 'ground');
-for (const g of [strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), strip(3.5, 0.005, 6.8, -0.72, 0, 1, LEN / 5)]) {
+for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5)]) {
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
@@ -1008,7 +1355,7 @@ const tuftGeo = (() => {
   for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);    // light it like the ground it grows from
   return g;
 })();
-const grassMat = new THREE.MeshStandardMaterial({ map: grassTex(), alphaTest: 0.45, roughness: 1 });
+const grassMat = GROUND?.tuft ? new THREE.MeshStandardMaterial({ map: GROUND.tuft.tex, alphaTest: 0.3, roughness: 1 }) : new THREE.MeshStandardMaterial({ map: grassTex(), alphaTest: 0.45, roughness: 1 });
 grassMat.onBeforeCompile = s => {
   s.uniforms.uTime = uTime;
   s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -1055,14 +1402,23 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
   const build = c0 => {
     const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
     for (let k = 0; k < COUNT; k++) {
-      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, d = 3.55 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
+      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, d = RW + 0.05 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
       const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
       let y = meshH(x, z);
-      if (d < 6.8) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - 3.5) / 3.3);
-      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1);
-      ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5);
+      if (d < RW + 3.3) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - RW) / 3.3);
+      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1), onRoad = PEAKS && nearRoad(x, z).d < RW + 0.2;
+      ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5); if (onRoad) sc.setScalar(0);
+      if (GROUND?.tuft) {       // mountain turf: knee-high at most, coloured like the ground it grows from, and sparse where the photos show rock
+        const [gr, gg, gb, turf] = GROUND.look(x, z), m = GROUND.tuft.mean, v = 0.8 + rnd() * 0.4, lr = (gr + gg + gb) / (m[0] + m[1] + m[2]);
+        const tn = c => Math.min(3, (lr + ([gr, gg, gb][c] / m[c] - lr) * 0.85) * v * [0.97, 1.04, 0.85][c]);     // the ground's brightness and most of its colour, leaning to leaf green against the blue of the sky's light
+        col.setRGB(tn(0), tn(1), tn(2), THREE.LinearSRGBColorSpace);
+        const h = 0.22 + Math.pow(rnd(), 1.5) * 0.4 + (d > 5 ? rnd() * 0.12 : 0);
+        sc.set(h * (0.9 + rnd() * 0.5), h, h * (0.9 + rnd() * 0.5)); if (onRoad || rnd() > turf * 1.4) sc.setScalar(0);
+      } else if (ALPINE) col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25);
+      else col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25);
+      if (inTube(x, y, z)) sc.setScalar(0);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
-      mesh.setColorAt(k, ALPINE ? col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25) : col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25));
+      mesh.setColorAt(k, col);
     }
     mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh);
     const subs = scats.map(scat => {                      // the season on the ground: flowers in the grass, then fallen leaves
@@ -1070,11 +1426,11 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
       const sm = new THREE.InstancedMesh(scat.geo, scat.mat, nn), nv = new V3(), q2 = new THREE.Quaternion();
       for (let k = 0; k < nn; k++) {
         const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, onRoad = rnd() < scat.road, j = (rnd() - 0.5) * 1.5;
-        const d = onRoad ? Math.pow(rnd(), 0.4) * 3.5 : 3.4 + Math.pow(rnd(), scat.pow) * 12.5;
+        const d = onRoad ? Math.pow(rnd(), 0.4) * RW : RW - 0.1 + Math.pow(rnd(), scat.pow) * 12.5;
         const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
         let y = P[i].y + T[i].y * j; nv.set(0, 1, 0);
-        if (d > 6.8) { y = meshH(x, z); nv.set(meshH(x - 1.5, z) - meshH(x + 1.5, z), 3, meshH(x, z - 1.5) - meshH(x, z + 1.5)).normalize(); }
-        else if (d > 3.5) { y = Math.max(meshH(x, z), y - 0.72 * (d - 3.5) / 3.3); nv.set(R[i].x * side * 0.218, 1, R[i].z * side * 0.218).normalize(); }
+        if (d > RW + 3.3) { y = meshH(x, z); nv.set(meshH(x - 1.5, z) - meshH(x + 1.5, z), 3, meshH(x, z - 1.5) - meshH(x, z + 1.5)).normalize(); }
+        else if (d > RW) { y = Math.max(meshH(x, z), y - 0.72 * (d - RW) / 3.3); nv.set(R[i].x * side * 0.218, 1, R[i].z * side * 0.218).normalize(); }
         const sz = scat.size[0] + rnd() * (scat.size[1] - scat.size[0]);
         ps.set(x, y + scat.lift + rnd() * 0.012 + (scat.road && d > 3.6 ? 0.1 : 0), z); q.setFromUnitVectors(up, nv).multiply(q2.setFromAxisAngle(up, rnd() * 6.283)); sc.set(sz, 1, sz);
         sm.setMatrixAt(k, m4.compose(ps, q, sc));
@@ -1091,7 +1447,7 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
 
 /* ---------- 19th-century touches (real courses): sheep on the hill, hay stooks in the vale ---------- */
 const stamps = [];       // patches where the meadow is grazed short or cut to stubble
-if (real) {
+if (real && !PEAKS) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const open = (x, z) => Math.abs(x) < TS / 2 - 60 && Math.abs(z) < TS / 2 - 60 && !real.wood(x, z);
   const slopeAt = (x, z) => Math.hypot(demH(x + 10, z) - demH(x - 10, z), demH(x, z + 10) - demH(x, z - 10)) / 20;
@@ -1177,7 +1533,9 @@ if (real) {
   for (let i = 0; i < COUNT; i++) {
     inst.set([rnd() * S, rnd() * S, rnd() * 6.283, 0.6 + rnd() * 0.6], i * 4);
     tall[i] = 0.3 + rnd() * 0.6;
-    col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25); tint.set([col.r, col.g, col.b], i * 3);
+    if (GROUND?.tuft) col.setScalar(1.05 + rnd() * 0.3);          // a tuft's shaded root makes it darker than the ground it stands on: lift it to match
+    else col.setHSL(0.17 + rnd() * 0.09, 0.25 + rnd() * 0.25, 0.45 + rnd() * 0.25);
+    tint.set([col.r, col.g, col.b], i * 3);
   }
   const geo = new THREE.InstancedBufferGeometry();
   geo.index = tuftGeo.index;
@@ -1189,7 +1547,9 @@ if (real) {
   const mat = new THREE.MeshStandardMaterial({ map: grassMat.map, alphaTest: 0.45, roughness: 1, vertexColors: true });
   mat.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uTime, uField: { value: field }, uMeadowC: uMeadow, uFeat: { value: feat }, uFdYear: uYear, uFdFlow: uFlowers });
-    s.vertexShader = 'uniform float uTime, uFdYear, uFdFlow; uniform vec2 uMeadowC; uniform sampler2D uField, uFeat; attribute vec4 aInst; attribute float aTall; float fdTall = 1.; varying vec4 vFdC;\n' + s.vertexShader
+    const TURF = !!GROUND?.tuft;       // mountain turf: coloured from the aerial photos like the ground beneath, short, and only where the photos show it
+    if (TURF) Object.assign(s.uniforms, { uOrtho: { value: GROUND.ortho }, uRelief: { value: GROUND.relief } });
+    s.vertexShader = 'uniform float uTime, uFdYear, uFdFlow; uniform vec2 uMeadowC; uniform sampler2D uField, uFeat' + (TURF ? ', uOrtho, uRelief' : '') + '; attribute vec4 aInst; attribute float aTall; float fdTall = 1.; varying vec4 vFdC;\n' + s.vertexShader
       .replace('#include <color_vertex>', `
       vec2 wxz = mod(aInst.xy - uMeadowC, ${S.toFixed(1)}) - ${(S / 2).toFixed(1)} + uMeadowC;   // wrap around a point ahead of the rider
       vec2 gf = (wxz + ${(TS / 2).toFixed(1)}) / ${TC.toFixed(1)};
@@ -1198,7 +1558,12 @@ if (real) {
       vec4 fa = texelFetch(uField, gi, 0), fb = texelFetch(uField, gi + ivec2(0, 1), 0), fc = texelFetch(uField, gi + ivec2(1, 1), 0), fd = texelFetch(uField, gi + ivec2(1, 0), 0);
       vec4 fl = gu.x + gu.y <= 1. ? fa + (fd - fa) * gu.x + (fb - fa) * gu.y : fc + (fb - fc) * (1. - gu.x) + (fd - fc) * (1. - gu.y);
       #include <color_vertex>
-      vColor.rgb *= mix(${ALPINE ? 'vec3(0.95, 0.9, 0.58), vec3(1.32, 1.02, 0.6)' : 'vec3(0.8, 0.95, 0.7), vec3(1.3, 1.15, 0.75)'}, fl.w) * 1.15;                 // same green-to-dry tint as the ground beneath
+      ${TURF ? `vec2 ou = wxz / ${TS.toFixed(1)} + 0.5; vec3 oc = textureLod(uOrtho, ou, 1.).rgb; float ol = dot(oc, vec3(0.333)), turf = textureLod(uRelief, ou, 1.).b;
+      vec3 tm = vec3(${GROUND.tuft.mean.map(v => v.toFixed(4)).join(', ')}), gl = max(vec3(0.), mix(vec3(ol), oc, 1.2)) * pow(ol, 0.2) * 0.8;        // as GROUND.look, and as the verge's tufts
+      float lr = (gl.r + gl.g + gl.b) / (tm.r + tm.g + tm.b);
+      vColor.rgb *= min(vec3(3.), (lr + (gl / tm - lr) * 0.85) * vec3(0.97, 1.04, 0.85));
+      fdTall = step(fract(aInst.w * 91.7 + aInst.z * 13.1), turf * 1.4) * 0.6;` : `
+      vColor.rgb *= mix(${ALPINE ? 'vec3(0.95, 0.9, 0.58), vec3(1.32, 1.02, 0.6)' : 'vec3(0.8, 0.95, 0.7), vec3(1.3, 1.15, 0.75)'}, fl.w) * 1.15;                 // same green-to-dry tint as the ground beneath`}
       vFdC = vec4(0.);
       ${SEASON ? `{ vec3 ea = texelFetch(uFeat, gi, 0).rgb, eb = texelFetch(uFeat, gi + ivec2(0, 1), 0).rgb, ec = texelFetch(uFeat, gi + ivec2(1, 1), 0).rgb, ed = texelFetch(uFeat, gi + ivec2(1, 0), 0).rgb;
         vec3 fe = gu.x + gu.y <= 1. ? ea + (ed - ea) * gu.x + (eb - ea) * gu.y : ec + (eb - ec) * (1. - gu.x) + (ed - ec) * (1. - gu.y);
@@ -1222,9 +1587,9 @@ if (real) {
       .replace('#include <begin_vertex>', `
       vec2 dc = abs(wxz - uMeadowC);
       float keep = (1. - smoothstep(${(S * 0.36).toFixed(1)}, ${(S * 0.48).toFixed(1)}, max(dc.x, dc.y)))
-                 * smoothstep(12.5, 16.5, fl.y) * (1. - smoothstep(0.15, 0.5, fl.z));        // thin out far away, off the road, off the rock
+                 * smoothstep(12.5, 16.5, fl.y) * (${TURF ? '1.' : '1. - smoothstep(0.15, 0.5, fl.z)'});        // thin out far away, off the road, off the rock
       float cs = cos(aInst.z), sn = sin(aInst.z);
-      vec3 loc = vec3(position.x * aInst.w, position.y * aTall * fdTall${ALPINE ? ' * 0.8' : ''}, position.z * aInst.w);
+      vec3 loc = vec3(position.x * aInst.w${TURF ? ' * fdTall' : ''}, position.y * aTall * fdTall${ALPINE ? ' * 0.8' : ''}, position.z * aInst.w${TURF ? ' * fdTall' : ''});
       loc.xz = vec2(cs * loc.x - sn * loc.z, sn * loc.x + cs * loc.z);
       float wv = sin(uTime * 1.7 + wxz.x * 0.35 + wxz.y * 0.27) * 0.16 + sin(uTime * 3.3 + wxz.x * 1.3) * 0.05;
       loc.x += wv * uv.y; loc.z += wv * 0.6 * uv.y;
@@ -1522,8 +1887,11 @@ if (COTS) {
 }
 
 /* ---------- pines: a trunk plus whorls of needle cards ---------- */
+let pinesNear = null;          // keeps the full-detail pines round the rider up to date, given where the camera is
 {
-  const [bc, bg] = canvas2d(256, 256);
+  const [bc, bg] = imgFir ? canvas2d(imgFir.width, imgFir.height) : canvas2d(256, 256);
+  if (imgFir) { bg.drawImage(imgFir, 0, 0); bg.scale(imgFir.width / 256, imgFir.height / 256); }      // the Christmas snow below is drawn on a 256 square
+  else {
   bg.lineCap = 'round';
   bg.strokeStyle = '#2a1d12'; bg.lineWidth = 5; bg.beginPath(); bg.moveTo(0, 128); bg.lineTo(240, 128); bg.stroke();
   for (let x = 4; x < 250; x += 2.2) {
@@ -1534,6 +1902,7 @@ if (COTS) {
       bg.beginPath(); bg.moveTo(x, 128);
       bg.quadraticCurveTo(x + reach * 0.25, 128 + sgn * reach * 0.6, x + reach * 0.5 + rnd() * 8, 128 + sgn * reach); bg.stroke();
     }
+  }
   }
   if (XMAS) {                                          // snow lying along each bough, heavier on the upper side, green showing at the tips
     const edge = (x, k) => Math.pow(1 - x / 262, 0.55) * 112 * k;
@@ -1547,7 +1916,7 @@ if (COTS) {
   }
   const boughMap = new THREE.CanvasTexture(bc); boughMap.colorSpace = THREE.SRGBColorSpace; boughMap.anisotropy = 4;
 
-  const pos = [], uv = [], nrm = [], idx = [];
+  let pos = [], uv = [], nrm = [], idx = [];
   const card = (a, y, L, W, droop, vertical) => {
     const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop), base = pos.length / 3;
     for (const [x, w] of [[0, -0.5], [1, -0.5], [1, 0.5], [0, 0.5]]) {
@@ -1558,17 +1927,35 @@ if (COTS) {
     }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
   };
-  for (let k = 0; k < 15; k++) {
-    const t = k / 14, y = 2.0 + t * 8.6, L = 2.9 * Math.pow(1 - t, 0.85) + 0.4, droop = 0.5 - t * 1.1, a0 = rnd() * 6.28;
-    for (let b = 0; b < 5; b++) {
-      const a = a0 + b * 1.2566 + (rnd() - 0.5) * 0.5, l = L * (0.8 + rnd() * 0.35);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.62, droop, false);
-      card(a, y + (rnd() - 0.5) * 0.3, l, l * 0.5, droop, true);
+  // A spruce: whorls of boughs up the trunk, drooping low down and lifting toward the leader. With the scanned bough there are
+  // three shapes (a full tree, a narrow spire and a ragged one with boughs missing), so a wood is not one tree repeated.
+  // They draw on their own random numbers, so where the trees stand stays as it was.
+  const vr = (() => { let v = 917; return () => (v = (v * 1664525 + 1013904223) >>> 0) / 4294967296; })(), R = imgFir ? vr : rnd;
+  const VARIANTS = imgFir ? [[17, 1, 0], [19, 0.78, 0.05], [15, 1.08, 0.22]] : [[15, 1, 0]];
+  // Far away a tree is a few pixels across, so it is drawn with about a third of the cards, each larger to cover as much.
+  const lr = (() => { let v = 331; return () => (v = (v * 1664525 + 1013904223) >>> 0) / 4294967296; })();
+  const pineGeo = ([K, wide, gaps], far) => {
+    pos = []; uv = []; nrm = []; idx = [];
+    const R2 = far ? lr : R; if (far) K = Math.max(5, Math.round(K * 0.42));
+    for (let k = 0; k < K; k++) {
+      const t = k / (K - 1), y = 2.0 + t * 8.6, L = (2.9 * Math.pow(1 - t, 0.85) + 0.4) * wide * (far ? 1.08 : 1), droop = 0.5 - t * 1.1, a0 = R2() * 6.28, B = far ? 4 : imgFir && t < 0.8 ? 6 : 5;
+      for (let b = 0; b < B; b++) {
+        if (gaps && R2() < gaps * (1 - t)) continue;
+        const a = a0 + b * 6.283 / B + (R2() - 0.5) * 0.5, l = L * (0.8 + R2() * 0.35), dr = droop + (imgFir ? (R2() - 0.5) * 0.25 : 0);
+        card(a, y + (R2() - 0.5) * 0.3, l, l * 0.62 * (far ? 1.4 : 1), dr, false);
+        card(a, y + (R2() - 0.5) * 0.3, l, l * 0.5 * (far ? 2.1 : 1), dr, true);        // far, the upright cards close the gaps between whorls
+      }
     }
-  }
+    if (imgFir) card(R2() * 6.28, 10.2, 1.1, 0.7, -1.45, true);      // the leading shoot at the top
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
+    return g;
+  };
+  const pineGeos = VARIANTS.map(v => pineGeo(v, false)), farGeos = VARIANTS.map(v => pineGeo(v, true));
   let treeMap = boughMap;
-  if (real) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
-    pos.length = uv.length = nrm.length = idx.length = 0;
+  if (real && !PEAKS) {      // English broadleaf: a rounded crown made of leaf cards, in place of the pine boughs
+    pos = []; uv = []; nrm = []; idx = [];
     const [lc, lg] = canvas2d(256, 256);
     for (let i = 0; i < 760; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 116, l = 20 + rnd() * 42 | 0;
@@ -1587,12 +1974,18 @@ if (COTS) {
     for (const a of [0, 1.047, 2.094]) { const cx = Math.cos(a) * 4.2, cz = Math.sin(a) * 4.2; quad([[-cx, 3.2, -cz], [cx, 3.2, cz], [cx, 10.8, cz], [-cx, 10.8, -cz]]); }
     for (const y of [5.6, 8.2]) quad([[-3.7, y, -3.7], [3.7, y, -3.7], [3.7, y, 3.7], [-3.7, y, 3.7]]);
   }
-  const folGeo = new THREE.BufferGeometry();
-  folGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  folGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  folGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-  folGeo.setIndex(idx);
-  const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  let folGeos = pineGeos;
+  if (real && !PEAKS) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx);
+    folGeos = [g];
+  }
+  // Pines near the rider are drawn in full from a set kept up to date as you ride; the rest are drawn simple.
+  // Each draws only its side of NEAR_R, so the two never overlap (the set reaches a little past it, to have time to refresh).
+  const LOD = !(real && !PEAKS), NEAR_R = 200;
+  const pineMat = side => { const folMat = new THREE.MeshStandardMaterial({ map: treeMap, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 });
+  folMat.customProgramCacheKey = () => 'pine-' + side;
   folMat.onBeforeCompile = s => {
     s.uniforms.uTime = uTime;
     s.vertexShader = 'uniform float uTime;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -1600,11 +1993,24 @@ if (COTS) {
         vec4 wp = instanceMatrix * vec4(0., 0., 0., 1.);
         transformed.x += sin(uTime * 1.1 + wp.x * 0.13 + wp.z * 0.09) * 0.022 * position.y;
         transformed.z += sin(uTime * 0.9 + wp.z * 0.11) * 0.016 * position.y;
+        ${side === 'all' ? '' : `if ((distance(wp.xz, cameraPosition.xz) < ${NEAR_R.toFixed(1)}) == ${side === 'far'}) transformed = vec3(0.);`}
       #endif`);
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
       THREE.ShaderChunk.normal_fragment_begin.replace(/gl_FrontFacing \? 1\.0 : - ?1\.0/, '1.0'));
+    // The needles are thin, so the smaller mipmaps average them away and a far tree would fade to a few sticks:
+    // there, count the needles as more solid than they are.
+    if (imgFir) s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', `{ vec2 lx = dFdx(vMapUv * 1024.), ly = dFdy(vMapUv * 1024.);
+        diffuseColor.a *= 1. + max(0., 0.5 * log2(max(dot(lx, lx), dot(ly, ly)))) * 0.3; }
+      #include <alphatest_fragment>`);
   };
-  const trunkGeo = real ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
+  snowify(folMat, 'tree');
+  return folMat; };
+  const trunkGeo = real && !PEAKS ? new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0) : new THREE.CylinderGeometry(0.04, 0.25, 10.8, 6).translate(0, 5.4, 0);
+  let trunkMat = new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 });
+  if (imgFir && imgBark && !(real && !PEAKS)) {             // the spruce's grey-brown scaly bark
+    const t = imgTex(imgBark, true); t.repeat.set(1, 5);
+    trunkMat = new THREE.MeshStandardMaterial({ color: 0x8c8078, map: t, roughness: 1 });
+  }
   const spots = [];
   const built = new Set(), cellKey = (x, z) => Math.floor(x / 10) * 4096 + Math.floor(z / 10);
   if (real) {
@@ -1612,7 +2018,9 @@ if (COTS) {
     for (const [x, z] of real.osm.trees) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
   }
   for (let n = 0; n < (real ? 320000 : ALPINE ? 280000 : 70000) && spots.length < (real ? 26000 : ALPINE ? 13000 : 7000); n++) {
-    const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78, nr = nearRoad(x, z), d = nr ? nr.d : 999;
+    const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78;
+    if (real && !real.wood(x, z)) continue;          // the cheap test first: most of a real map is not woodland
+    const nr = nearRoad(x, z), d = nr ? nr.d : 999;
     if (d < 11) continue;
     if (chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 170)) continue;
     if (snowAt && (snowAt[0] - x) ** 2 + (snowAt[1] - z) ** 2 < 9 * 9) continue;   // keep the snowman's meadow clear
@@ -1625,14 +2033,25 @@ if (COTS) {
     if (ALPINE && (y < 46 || Math.abs(meshH(x + 4, z) - meshH(x - 4, z)) + Math.abs(meshH(x, z + 4) - meshH(x, z - 4)) > 10.5)) continue;          // no trees in the lakes or on the cliffs
     spots.push([x, y, z]);
   }
-  snowify(folMat, 'tree');
-  const fol = new THREE.InstancedMesh(folGeo, folMat, spots.length);
-  const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x33251a, roughness: 1 }), spots.length);
+  if (real && PEAKS) {     // spread over the whole map the woods are thin; along the road they close in, as a forest does, thinning away from it
+    for (let k = 0; k < N * 7; k++) {
+      const i = rnd() * N | 0, side = rnd() < 0.5 ? -1 : 1, d = 11 + Math.pow(rnd(), 1.6) * 190, j = (rnd() - 0.5) * 3;
+      const x = P[i].x - T[i].z * side * d + T[i].x * j, z = P[i].z + T[i].x * side * d + T[i].z * j;       // (R is a random number here: across the road from its tangent)
+      if (!real.wood(x, z) || built.has(cellKey(x, z))) continue;
+      const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
+      spots.push([x, meshH(x, z), z]);
+    }
+  }
+  const which = spots.map(() => vr() * folGeos.length | 0), count = folGeos.map((_, v) => which.filter(w => w === v).length);
+  const fols = (LOD ? farGeos : folGeos).map((g, v) => new THREE.InstancedMesh(g, pineMat(LOD ? 'far' : 'all'), count[v])), filled = count.map(() => 0);
+  const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
+  const keep = LOD ? { mat: new Float32Array(spots.length * 16), col: new Float32Array(spots.length * 3), at: new Int32Array(spots.length) } : null;     // each pine's place and colour, for the near set
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   spots.forEach(([x, y, z], i) => {
     const s = 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
-    m4.compose(ps, q, sc); fol.setMatrixAt(i, m4); trunk.setMatrixAt(i, m4);
+    const fol = fols[which[i]], j = filled[which[i]]++;
+    m4.compose(ps, q, sc); fol.setMatrixAt(j, m4); if (keep) m4.toArray(keep.mat, i * 16); else trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
       const nr = nearRoad(x, z);
       if (nr && nr.d < 70 && (nr.d < 45 || rnd() < 0.6)) {
@@ -1644,9 +2063,34 @@ if (COTS) {
         }
       }
     }
-    fol.setColorAt(i, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
+    if (imgFir && !(real && !PEAKS)) { const v = 0.66 + vr() * 0.28; fol.setColorAt(j, col.setRGB(0.5 * v, 0.72 * v * (0.92 + vr() * 0.12), 0.72 * v)); }     // the scan's olive, toward a spruce's dark blue-green
+    else fol.setColorAt(j, col.setRGB(0.7 + rnd() * 0.3, 0.75 + rnd() * 0.25, 0.6 + rnd() * 0.3));
+    if (keep) col.toArray(keep.col, i * 3);
   });
-  for (const m of [fol, trunk]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  // Only the near pines cast shadows: the shadows reach a little over 100 m from the rider, well inside the near set.
+  for (const m of [...fols, trunk]) { m.castShadow = !LOD || m === trunk; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  if (LOD) {
+    const near = pineGeos.map((g, v) => { const m = new THREE.InstancedMesh(g, pineMat('near'), Math.max(1, count[v]));
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count[v]) * 3), 3); m.count = 0; m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+    trunk.count = 0; trunk.frustumCulled = true;                // far trunks are hidden in their crowns
+    let cx = 1e9, cz = 1e9; const REACH = NEAR_R + 60;
+    pinesNear = p => {
+      if ((p.x - cx) ** 2 + (p.z - cz) ** 2 < 40 * 40) return;  // refreshed every 40 m: the set reaches 60 m past NEAR_R
+      cx = p.x; cz = p.z; const n = near.map(() => 0); let t = 0;
+      spots.forEach(([x, , z], i) => {
+        if ((x - cx) ** 2 + (z - cz) ** 2 > REACH * REACH) return;
+        const m = near[which[i]], k = n[which[i]]++;
+        m.instanceMatrix.array.set(keep.mat.subarray(i * 16, i * 16 + 16), k * 16); m.instanceColor.array.set(keep.col.subarray(i * 3, i * 3 + 3), k * 3);
+        trunk.instanceMatrix.array.set(keep.mat.subarray(i * 16, i * 16 + 16), t++ * 16);
+      });
+      for (const [m, c] of [...near.map((m, v) => [m, n[v]]), [trunk, t]]) {
+        m.count = c; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        m.boundingSphere = null; m.computeBoundingSphere();
+      }
+      st0.pinesNear = n.reduce((a, b) => a + b, 0);
+    };
+  }
+  st0.pines = spots.length;
 }
 
 /* ---------- the seasons: broadleaf trees that blossom, leaf, turn and go bare; a post-and-rail fence; leaves on the wind ---------- */
@@ -2082,6 +2526,8 @@ if (XMAS) {
 if (real && real.osm.buildings.length) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
+  const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  if (!PEAKS) {             // English houses, seen only from a distance
   // one bay of wall with one window; repeated across each wall so windows are never cut in half
   const [wc, wg] = canvas2d(128, 128);
   wg.fillStyle = '#d9d2c2'; wg.fillRect(0, 0, 128, 128); speck(wg, 128, 128, 205, 50, 900);
@@ -2103,7 +2549,7 @@ if (real && real.osm.buildings.length) {
     -.5, 0, .5, .5, 0, .5, .25, 1, 0,     -.5, 0, .5, .25, 1, 0, -.25, 1, 0,
     -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
   hip.computeVertexNormals();
-  const B = real.osm.buildings, box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const B = real.osm.buildings;
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   const walls = new THREE.InstancedMesh(box, wallMat, B.length), pitched = new THREE.InstancedMesh(hip, roofMat, B.length), flat = new THREE.InstancedMesh(box, roofMat, B.length);
   let np = 0, nf = 0, nw = 0;
@@ -2125,6 +2571,641 @@ if (real && real.osm.buildings.length) {
   });
   walls.count = nw; pitched.count = np; flat.count = nf;
   for (const m of [walls, pitched, flat]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  }
+
+  // A pass's historic hotels, each modelled from photographs of it on its mapped footprint: every wall painted whole, with its own windows,
+  // shutters, stonework and lettering, under its own roof (mansard, hipped or gabled) with dormers, chimneys and balconies. The frame is the
+  // footprint's: u along its long side, v across it, y up from the ground at its middle.
+  const LANDMARKS = {}, DS = THREE.DoubleSide;
+  let landmarks = 0;
+  if (PEAKS && real.osm.houses) {
+    const R = (a, b) => a + rnd() * (b - a), PPM = 40;
+    const tone = (hex, k, a = 1) => { const n = parseInt(hex.slice(1), 16), f = v => Math.min(255, Math.max(0, v * k | 0)); return `rgba(${f(n >> 16)},${f(n >> 8 & 255)},${f(n & 255)},${a})`; };
+    const rect = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    const spaced = (L, step) => { const n = Math.max(1, Math.round(L / step)); return Array.from({ length: n }, (_, i) => (i + 0.5) * L / n); };
+    // painting, in metres: x along the wall from its left end as seen from outside, y down from the top of the canvas (f.Y turns a height into y)
+    const plaster = (g, x, y, w, h, base, peel = 0) => {
+      rect(g, base, x, y, w, h);
+      for (let i = 0; i < w * h * 0.5; i++) { g.fillStyle = tone(base, R(0.92, 1.05), R(0.15, 0.45)); g.beginPath(); g.ellipse(x + rnd() * w, y + rnd() * h, R(0.3, 1.5), R(0.2, 0.8), 0, 0, 7); g.fill(); }
+      for (let i = 0; i < w * h * peel; i++) {         // where the top coat has flaked off, showing the older one beneath
+        const cx = x + rnd() * w, cy = y + rnd() * h, r = R(0.25, 1.1); g.beginPath();
+        for (let a = 0; a < 6.28; a += 0.5) { const q = r * R(0.55, 1.2); g.lineTo(cx + Math.cos(a) * q * 1.4, cy + Math.sin(a) * q); }
+        g.closePath(); g.fillStyle = tone(base, R(0.86, 0.93)); g.fill(); g.strokeStyle = tone(base, 0.75, 0.6); g.lineWidth = 0.025; g.stroke();
+      }
+      for (let i = 0; i < w * h * 14; i++) rect(g, tone(base, R(0.8, 1.08), 0.5), x + rnd() * w, y + rnd() * h, R(0.02, 0.06), R(0.02, 0.05));
+    };
+    const rubble = (g, x, y, w, h, stones, mortar) => {   // random courses of split granite in a pale mortar
+      rect(g, mortar, x, y, w, h);
+      for (let yy = y - 0.1; yy < y + h; ) {
+        const rh = R(0.18, 0.4);
+        for (let xx = x - rnd() * 0.5; xx < x + w; ) {
+          const sw = R(0.24, 0.8), c = stones[rnd() * stones.length | 0], k = R(0.8, 1.14), sy = yy + 0.03 + R(-0.03, 0.03), sh = rh - R(0.04, 0.1);
+          g.fillStyle = tone(c, k); g.beginPath(); g.roundRect(xx + 0.03, sy, sw - R(0.04, 0.08), sh, R(0.03, 0.1)); g.fill();
+          rect(g, tone(c, k * 1.14, 0.5), xx + 0.07, sy + 0.02, sw - 0.16, 0.035); rect(g, 'rgba(25,20,15,0.3)', xx + 0.06, sy + sh - 0.03, sw - 0.12, 0.03);
+          for (let i = 0; i < 6; i++) rect(g, tone(c, R(0.7, 1.25), 0.5), xx + rnd() * sw, sy + rnd() * sh, 0.04, 0.03);
+          xx += sw;
+        }
+        yy += rh;
+      }
+    };
+    const ashlar = (g, x, y, w, h, base, bw, bh) => {
+      rect(g, tone(base, 0.68), x, y, w, h);
+      for (let r = 0, yy = y; yy < y + h; r++, yy += bh) for (let xx = x - (r % 2) * bw / 2; xx < x + w; xx += bw) rect(g, tone(base, R(0.9, 1.07)), xx + 0.018, yy + 0.018, bw - 0.036, bh - 0.036);
+      for (let i = 0; i < w * h * 20; i++) rect(g, tone(base, R(0.7, 1.2), 0.6), x + rnd() * w, y + rnd() * h, 0.03, 0.03);
+    };
+    const eaves = (g, f, h = 1.4, a = 0.38) => { const s = g.createLinearGradient(0, f.Y(f.top), 0, f.Y(f.top) + h); s.addColorStop(0, `rgba(20,15,10,${a})`); s.addColorStop(1, 'rgba(20,15,10,0)'); g.fillStyle = s; g.fillRect(0, f.Y(f.top), f.L, h); };
+    const shutter = (g, x, y, w, h, o) => {
+      rect(g, o.sc, x, y, w, h);
+      if (o.shutters === 'louver') { for (let t = y + 0.09; t < y + h - 0.07; t += 0.06) { rect(g, 'rgba(0,0,0,0.32)', x + 0.05, t, w - 0.1, 0.022); rect(g, 'rgba(255,255,255,0.1)', x + 0.05, t + 0.022, w - 0.1, 0.01); } }
+      else if (o.shutters === 'stripe') { for (let i = 0; i < 3; i++) rect(g, '#f1ebe0', x + w * (0.14 + i * 0.27), y + 0.06, w * 0.13, h - 0.12); }
+      else for (let t = x + 0.12; t < x + w; t += 0.12) rect(g, 'rgba(0,0,0,0.3)', t, y, 0.015, h);
+      g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 0.03; g.strokeRect(x + 0.015, y + 0.015, w - 0.03, h - 0.03);
+    };
+    // a window whose head is at y: o.frame, o.surround (painted or stone, o.sw wide), o.arch, o.shutters ('louver', 'stripe', 'board') of colour o.sc,
+    // o.closed, o.curtain, o.box (geraniums), o.sill
+    const win = (g, cx, y, w, h, o = {}) => {
+      const x = cx - w / 2, frame = o.frame || '#eeebe3';
+      const path = (px, py, pw, ph) => { g.beginPath(); if (o.arch) { const r = pw / 2; g.moveTo(px, py + ph); g.lineTo(px, py + r); g.arc(px + r, py + r, r, Math.PI, 0); g.lineTo(px + pw, py + ph); g.closePath(); } else g.rect(px, py, pw, ph); };
+      const st = g.createLinearGradient(0, y + h, 0, y + h + 1.5); st.addColorStop(0, 'rgba(60,50,40,0.2)'); st.addColorStop(1, 'rgba(60,50,40,0)'); g.fillStyle = st; g.fillRect(x + 0.05, y + h, w - 0.1, 1.5);
+      if (o.sw) { g.fillStyle = o.surround; path(x - o.sw, y - o.sw, w + 2 * o.sw, h + 2 * o.sw); g.fill(); }
+      if (o.closed && o.shutters) { shutter(g, x, y, w / 2, h, o); shutter(g, x + w / 2, y, w / 2, h, o); }
+      else {
+        g.fillStyle = frame; path(x, y, w, h); g.fill();
+        g.save(); path(x + 0.07, y + 0.07, w - 0.14, h - 0.12); g.clip();
+        const gl = g.createLinearGradient(0, y, 0, y + h); gl.addColorStop(0, o.sky || '#66727d'); gl.addColorStop(0.3, '#2a3139'); gl.addColorStop(1, '#161a20'); g.fillStyle = gl; g.fillRect(x, y, w, h);
+        if (o.curtain) { rect(g, 'rgba(232,228,218,0.88)', x, y, w * 0.24, h); rect(g, 'rgba(232,228,218,0.88)', x + w * 0.76, y, w * 0.24, h); }
+        rect(g, 'rgba(0,0,0,0.3)', x, y, w, 0.1);
+        g.restore();
+        g.fillStyle = frame; g.fillRect(cx - 0.035, y, 0.07, h); for (const t of o.bars || [0.34, 0.67]) g.fillRect(x, y + h * t, w, 0.045);
+        if (o.shutters) { shutter(g, x - w / 2 - 0.03, y - 0.03, w / 2, h + 0.06, o); shutter(g, x + w + 0.03, y - 0.03, w / 2, h + 0.06, o); }
+      }
+      rect(g, o.sill || '#d5cfc2', x - 0.1, y + h, w + 0.2, 0.08); rect(g, 'rgba(0,0,0,0.3)', x - 0.1, y + h + 0.08, w + 0.2, 0.04);
+      if (o.box) { rect(g, '#5d3b26', x, y + h - 0.24, w, 0.24); for (let i = 0; i < 45; i++) { g.fillStyle = rnd() < 0.55 ? '#c41f2c' : '#2f5d27'; g.beginPath(); g.arc(x + rnd() * w, y + h - 0.2 - rnd() * 0.25, 0.055, 0, 7); g.fill(); } }
+    };
+    const text = (g, s, cx, base, size, fill, o = {}) => {
+      const k = g.getTransform().a; g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+      g.font = `${o.weight || 'bold'} ${size * k}px ${o.font || 'Georgia, "Times New Roman", serif'}`; g.textAlign = 'center'; g.letterSpacing = `${(o.spacing || 0) * k}px`;
+      if (o.shadow) { g.fillStyle = o.shadow; g.fillText(s, (cx + 0.05) * k, (base + 0.06) * k); }
+      if (o.stroke) { g.strokeStyle = o.stroke; g.lineWidth = o.sw * k; g.strokeText(s, cx * k, base * k); }
+      g.fillStyle = fill; g.fillText(s, cx * k, base * k); g.restore();
+    };
+    const faceTex = (L, H, paint) => {
+      const k = Math.min(PPM, 4096 / L, 4096 / H), [c, g] = canvas2d(Math.ceil(L * k), Math.ceil(H * k));
+      g.setTransform(k, 0, 0, k, 0, 0); paint(g);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t;
+    };
+    const faceMat = t => new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.035, roughness: 0.9, side: DS });
+    const tiled = (metres, paint, o = {}) => {             // a texture repeated by the metre, metres across
+      const [c, g] = canvas2d(512, 512); g.scale(512 / metres, 512 / metres); paint(g, metres);
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / metres, 1 / metres); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+      return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: o.bump ?? 0.02, roughness: o.rough ?? 0.8, metalness: o.metal ?? 0, side: DS });
+    };
+    const seams = (base, every, a) => (g, m) => {            // sheet metal laid in strips up the roof, with a standing seam between
+      rect(g, base, 0, 0, m, m);
+      for (let x = 0; x < m; x += every) { rect(g, tone(base, R(0.94, 1.06)), x, 0, every, m); for (let y = R(0, 1); y < m; y += R(0.8, 1.6)) rect(g, tone(base, 0.8, 0.5), x, y, every, 0.012); rect(g, tone(base, 0.6), x, 0, 0.022, m); rect(g, tone(base, 1.25), x + 0.022, 0, 0.014, m); }
+      for (let i = 0; i < 70; i++) { g.fillStyle = tone(base, R(0.8, 1.15), R(0.08, 0.2)); g.fillRect(rnd() * m, rnd() * m, R(0.02, 0.1), R(0.3, 1.5)); }
+    };
+    const zinc = tiled(2, seams('#a9aeb1', 0.5), { rough: 0.45, metal: 0.45 }), darkTin = tiled(2, seams('#43494b', 0.42), { rough: 0.55, metal: 0.3 });
+    const slate = tiled(2, (g, m) => {
+      rect(g, '#2b2f34', 0, 0, m, m);
+      for (let r = 0, y = 0; y < m; r++, y += 0.2) for (let x = -(r % 2) * 0.15; x < m; x += 0.3) { g.fillStyle = tone('#4a5058', R(0.78, 1.14)); g.beginPath(); g.roundRect(x + 0.012, y + 0.012, 0.276, 0.19, [0, 0, 0.05, 0.05]); g.fill(); }
+    }, { rough: 0.7, bump: 0.03 });
+    const gravel = tiled(2, (g, m) => { rect(g, '#5e5b56', 0, 0, m, m); for (let i = 0; i < 3000; i++) rect(g, tone('#77736b', R(0.6, 1.3)), rnd() * m, rnd() * m, 0.03, 0.03); });
+    const iron = (() => {                                     // a wrought-iron railing, a metre to the tile: rails, bars and scrolls
+      const [c, g] = canvas2d(256, 256); g.scale(256, 256); g.strokeStyle = g.fillStyle = '#16181a'; g.lineWidth = 0.022;
+      g.fillRect(0, 0, 1, 0.05); g.fillRect(0, 0.93, 1, 0.04); g.fillRect(0, 0.2, 1, 0.02);
+      for (let x = 0.0625; x < 1; x += 0.125) g.fillRect(x - 0.008, 0.2, 0.016, 0.75);
+      for (let x = 0; x < 1; x += 0.25) { g.beginPath(); g.arc(x + 0.125, 0.11, 0.06, 0, 7); g.stroke(); g.beginPath(); g.arc(x + 0.125, 0.55, 0.1, 0, 7); g.stroke(); }
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = MAX_ANISO;
+      return new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, transparent: false, roughness: 0.5, metalness: 0.4, side: DS });
+    })();
+    const plain = new Map(), mat = (hex, rough = 0.9) => plain.get(hex + rough) || plain.set(hex + rough, new THREE.MeshStandardMaterial({ color: hex, roughness: rough, side: DS })).get(hex + rough);
+    let SW = false;                                           // build with u and v swapped: a roof whose ridge runs across the footprint
+    const V = (u, y, v) => SW ? new V3(v, y, u) : new V3(u, y, v);
+    const across = f => { SW = true; f(); SW = false; };
+
+    // a flat polygon (a stepped gable's outline too); its texture laid by the metre from its first edge unless uvs are given
+    const poly = (pts, uvs) => {
+      const n = new V3(); for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; n.x += (a.y - b.y) * (a.z + b.z); n.y += (a.z - b.z) * (a.x + b.x); n.z += (a.x - b.x) * (a.y + b.y); }
+      n.normalize(); const e1 = pts[1].clone().sub(pts[0]).normalize(), e2 = new V3().crossVectors(n, e1), pos = [], nor = [], uv = [];
+      const flat = pts.map(p => { const d = p.clone().sub(pts[0]); return new THREE.Vector2(d.dot(e1), d.dot(e2)); });
+      for (const tri of THREE.ShapeUtils.triangulateShape(flat, [])) for (const j of tri) {
+        const p = pts[j]; pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(...(uvs ? uvs[j] : [flat[j].x, flat[j].y]));
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      return g;
+    };
+    let parts, B;
+    const add = (m, g) => { g = g.index ? g.toNonIndexed() : g; (parts.get(m) || parts.set(m, []).get(m)).push(g); };
+    const box = (m, u0, u1, v0, v1, y0, y1) => add(m, new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).translate((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2));
+    // a wall from a to b ([u, v], its left and right ends as seen from outside), from the foundations up to top, with a gable's peak if asked
+    // (peak: a gable's height, or the outline of a stepped one as [[s, y]...] from its right end to its left)
+    const wall = (a, b, top, paint, peak = 0) => {
+      const du = b[0] - a[0], dv = b[1] - a[1], L = Math.hypot(du, dv), bot = B.bot, crown = Array.isArray(peak) ? peak : peak ? [[L, top], [L / 2, top + peak], [0, top]] : [[L, top], [0, top]];
+      const hi = Math.max(...crown.map(c => c[1])), H = hi - bot;
+      const t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => hi - y, n: [-dv / L, du / L] }));
+      const P = (s, y) => new V3(a[0] + du * s / L, y, a[1] + dv * s / L), prof = [[0, bot], [L, bot], ...crown];
+      add(faceMat(t), poly(prof.map(([s, y]) => P(s, y)), prof.map(([s, y]) => [s / L, (y - bot) / H])));
+    };
+    const box4 = (u0, u1, v0, v1, top, paint, skip = [], peaks = {}) => {
+      const F = { '-v': [[u1, v0], [u0, v0]], '-u': [[u0, v0], [u0, v1]], '+v': [[u0, v1], [u1, v1]], '+u': [[u1, v1], [u1, v0]] };
+      for (const k in F) if (!skip.includes(k)) wall(F[k][0], F[k][1], top, (g, f) => paint(g, { ...f, side: k }), typeof peaks[k] === 'function' ? peaks[k](Math.hypot(F[k][1][0] - F[k][0][0], F[k][1][1] - F[k][0][1])) : peaks[k] || 0);
+    };
+    // a stepped gable's crown, k steps each side up to the roof's ridge (rise above the eaves) and a little above the roof
+    const steps = (top, rise, k) => L => {
+      const w = L / (2 * k + 1), y = i => top + rise * (i + 1) * 2 / (2 * k + 1) + 0.35, out = [[L, top]];
+      for (let i = 0; i < k; i++) out.push([L - i * w, y(i)], [L - (i + 1) * w, y(i)]);
+      out.push([L - k * w, top + rise + 0.6], [k * w, top + rise + 0.6]);
+      for (let i = k - 1; i >= 0; i--) out.push([(i + 1) * w, y(i)], [i * w, y(i)]);
+      return [...out, [0, top]];
+    };
+    // a curved wall along pts (left to right as seen from outside), painted as one
+    const strip = (pts, top, paint) => {
+      const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const L = cum[cum.length - 1], bot = B.bot, H = top - bot, t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => top - y }));
+      const sn = pts.slice(1).map((p, i) => { const du = p[0] - pts[i][0], dv = p[1] - pts[i][1], l = Math.hypot(du, dv); return [-dv / l, du / l]; });
+      const vn = pts.map((_, i) => { const a = sn[Math.max(0, i - 1)], b = sn[Math.min(sn.length - 1, i)], l = Math.hypot(a[0] + b[0], a[1] + b[1]); return [(a[0] + b[0]) / l, (a[1] + b[1]) / l]; });
+      const pos = [], nor = [], uv = [];
+      for (let i = 0; i < pts.length - 1; i++) for (const [j, y] of [[i, bot], [i + 1, bot], [i + 1, top], [i, bot], [i + 1, top], [i, top]]) {
+        pos.push(pts[j][0], y, pts[j][1]); nor.push(vn[j][0], 0, vn[j][1]); uv.push(cum[j] / L, (y - bot) / H);
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      add(faceMat(t), g);
+    };
+    const quads = (m, faces) => faces.forEach(f => add(m, poly(f)));
+    // a hipped roof whose slopes pass through the walls' tops at y, rising by rise over the narrower half; o its overhang; trim the fascia and soffit
+    const hip = (m, u0, u1, v0, v1, y, rise, o = 0, trim) => {
+      const k = rise / (Math.min(u1 - u0, v1 - v0) / 2), U0 = u0 - o, U1 = u1 + o, W0 = v0 - o, W1 = v1 + o, ye = y - o * k, yr = y + rise;
+      const hs = Math.min(U1 - U0, W1 - W0) / 2, c00 = V(U0, ye, W0), c10 = V(U1, ye, W0), c11 = V(U1, ye, W1), c01 = V(U0, ye, W1);
+      if (U1 - U0 >= W1 - W0) { const r1 = V(U0 + hs, yr, (W0 + W1) / 2), r2 = V(U1 - hs, yr, (W0 + W1) / 2); quads(m, [[c00, c10, r2, r1], [c11, c01, r1, r2], [c01, c00, r1], [c10, c11, r2]]); }
+      else { const r1 = V((U0 + U1) / 2, yr, W0 + hs), r2 = V((U0 + U1) / 2, yr, W1 - hs); quads(m, [[c01, c00, r1, r2], [c10, c11, r2, r1], [c00, c10, r1], [c11, c01, r2]]); }
+      if (trim) eaveTrim(trim, U0, U1, W0, W1, ye, u0, u1, v0, v1);
+    };
+    const eaveTrim = (m, U0, U1, W0, W1, ye, u0, u1, v0, v1, h = 0.28) => {
+      const c = [[U0, W0], [U1, W0], [U1, W1], [U0, W1]], w = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+      for (let i = 0; i < 4; i++) { const [a, b] = [c[i], c[(i + 1) % 4]], [p, q] = [w[i], w[(i + 1) % 4]];
+        quads(m, [[V(a[0], ye - h, a[1]), V(b[0], ye - h, b[1]), V(b[0], ye + 0.02, b[1]), V(a[0], ye + 0.02, a[1])], [V(a[0], ye - h, a[1]), V(b[0], ye - h, b[1]), V(q[0], ye - h, q[1]), V(p[0], ye - h, p[1])]]); }
+    };
+    const mansard = (m, u0, u1, v0, v1, y, h1, inset, h2) => {
+      const o = [V(u0, y, v0), V(u1, y, v0), V(u1, y, v1), V(u0, y, v1)], i = [V(u0 + inset, y + h1, v0 + inset), V(u1 - inset, y + h1, v0 + inset), V(u1 - inset, y + h1, v1 - inset), V(u0 + inset, y + h1, v1 - inset)];
+      for (let j = 0; j < 4; j++) add(m, poly([o[j], o[(j + 1) % 4], i[(j + 1) % 4], i[j]]));
+      hip(m, u0 + inset, u1 - inset, v0 + inset, v1 - inset, y + h1, h2);
+    };
+    // a gabled roof with its ridge along u; o the overhang at the eaves, g0 and g1 at the gable ends; barge the boards along its edges
+    const gable = (m, u0, u1, v0, v1, y, rise, o, g0, g1, barge) => {
+      const k = rise / ((v1 - v0) / 2), ye = y - o * k, yr = y + rise, U0 = u0 - g0, U1 = u1 + g1, vm = (v0 + v1) / 2;
+      quads(m, [[V(U0, ye, v0 - o), V(U1, ye, v0 - o), V(U1, yr, vm), V(U0, yr, vm)], [V(U1, ye, v1 + o), V(U0, ye, v1 + o), V(U0, yr, vm), V(U1, yr, vm)]]);
+      if (barge) for (const U of g0 ? [U0] : []) for (const s of [v0 - o, v1 + o]) quads(barge, [[V(U, ye - 0.3, s), V(U, yr - 0.3, vm), V(U, yr + 0.03, vm), V(U, ye + 0.03, s)]]);
+      if (barge) quads(barge, [[V(U0, ye - 0.25, v0 - o), V(U1, ye - 0.25, v0 - o), V(U1, ye + 0.02, v0 - o), V(U0, ye + 0.02, v0 - o)], [V(U0, ye - 0.25, v1 + o), V(U1, ye - 0.25, v1 + o), V(U1, ye + 0.02, v1 + o), V(U0, ye + 0.02, v1 + o)]]);
+    };
+    // a dormer at (u, v) facing (nu, nv), its sill at y: a painted front, cheeks, and a small gabled roof running back into the main one
+    const dormer = (front, cheek, roof, u, v, nu, nv, y, w, h, depth = 1.6, pk = 0.45) => {
+      const M = new THREE.Matrix4().makeRotationY(Math.atan2(nu, nv)).setPosition(u, y, v), hw = w / 2, o = 0.14, e = h - o * pk / hw;
+      for (const [m, g] of [
+        [front, poly([V(-hw, 0, 0), V(hw, 0, 0), V(hw, h, 0), V(-hw, h, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]])],
+        [cheek, poly([V(hw, 0, 0), V(hw, 0, -depth), V(hw, h, -depth), V(hw, h, 0)])], [cheek, poly([V(-hw, 0, -depth), V(-hw, 0, 0), V(-hw, h, 0), V(-hw, h, -depth)])],
+        [cheek, poly([V(-hw, h, 0), V(hw, h, 0), V(0, h + pk, 0)])],
+        [roof, poly([V(-hw - o, e, o), V(-hw - o, e, -depth), V(0, h + pk, -depth), V(0, h + pk, o)])], [roof, poly([V(hw + o, e, -depth), V(hw + o, e, o), V(0, h + pk, o), V(0, h + pk, -depth)])],
+      ]) add(m, g.applyMatrix4(M));
+    };
+    const chimney = (m, u, v, w, d, y0, y1) => { box(m, u - w / 2, u + w / 2, v - d / 2, v + d / 2, y0, y1); box(mat('#3c3a37'), u - w / 2 - 0.08, u + w / 2 + 0.08, v - d / 2 - 0.08, v + d / 2 + 0.08, y1, y1 + 0.12); };
+    // a balcony off the wall at (u, v), facing (nu, nv), its floor at y
+    const balcony = (slab, u, v, nu, nv, y, w, d, rail = 1.0) => {
+      const M = new THREE.Matrix4().makeRotationY(Math.atan2(nu, nv)).setPosition(u, y, v), hw = w / 2;
+      add(slab, new THREE.BoxGeometry(w, 0.14, d).translate(0, -0.07, d / 2).applyMatrix4(M));
+      for (const f of [[V(-hw, 0, d), V(hw, 0, d), V(hw, rail, d), V(-hw, rail, d)], [V(hw, 0, d), V(hw, 0, 0), V(hw, rail, 0), V(hw, rail, d)], [V(-hw, 0, 0), V(-hw, 0, d), V(-hw, rail, d), V(-hw, rail, 0)]])
+        add(iron, poly(f.map(p => p.applyMatrix4(M)), [[0, 0], [f[0].distanceTo(f[1]), 0], [f[0].distanceTo(f[1]), 1], [0, 1]]));
+    };
+    const dormerFront = (w, h, paint) => faceMat(faceTex(w, h, g => paint(g, { L: w, H: h, Y: y => h - y })));
+
+    LANDMARKS['Belvedere'] = () => {      // 1882: split granite with green shutters in oxblood surrounds, a zinc mansard, and the round red restaurant on the hairpin
+      const STONE = ['#857f76', '#958e82', '#6f6b65', '#8a7f70', '#a39a8b', '#615d58', '#8e8475', '#7a7064', '#9c9a94', '#74695c'], MORTAR = '#a49d90';
+      const TOP = 12.8, W = 5.0, U0 = -24.6, U1 = 15.4, rows = [0.9, 4.1, 7.3, 10.7], cols = spaced(U1 - U0, 2.9);
+      const ws = { frame: '#efece4', surround: '#74291f', sw: 0.09, sill: '#cfc8b8', shutters: 'louver', sc: '#2e5a35' };
+      box4(U0, U1, -W, W, TOP, (g, f) => {
+        rubble(g, 0, 0, f.L, f.H, STONE, MORTAR); eaves(g, f);
+        const end = f.side[1] === 'u';
+        for (const r of rows) for (const c of end ? [-3.2, 0, 3.2].map(c => f.L / 2 + c) : cols) {
+          const shut = rnd() < 0.12; win(g, c, f.Y(r + 1.55), 1.05, 1.55, { ...ws, closed: shut, shutters: shut ? 'board' : 'louver', sc: shut ? '#6b5139' : ws.sc, curtain: rnd() < 0.4 });
+        }
+        if (f.side === '+u') text(g, 'HOTEL', f.L / 2, f.Y(9.12), 1.42, '#b4291f', { spacing: 0.34, shadow: 'rgba(30,15,5,0.5)' });
+      });
+      const wood = mat('#553d2e', 0.8), E = 0.3;
+      box(wood, U0 - E, U1 + E, -W - E, W + E, TOP - 0.42, TOP);                     // the carved wooden cornice under the eaves
+      mansard(zinc, U0 - E, U1 + E, -W - E, W + E, TOP, 3.1, 0.85, 0.75);
+      const df = dormerFront(1.15, 1.75, (g, f) => { rect(g, '#9da2a4', 0, 0, f.L, f.H); win(g, f.L / 2, 0.22, 0.82, 1.3, { frame: '#e6e2d8', closed: rnd() < 0.5, shutters: 'board', sc: '#7a5b3e' }); });
+      const dCheek = zinc;
+      for (const c of [-3.2, 0, 3.2]) { dormer(df, dCheek, zinc, U1 + E - 0.2, c, 1, 0, TOP + 0.9, 1.15, 1.75); dormer(df, dCheek, zinc, U0 - E + 0.2, c, -1, 0, TOP + 0.9, 1.15, 1.75); }
+      for (const c of cols) for (const s of [1, -1]) dormer(df, dCheek, zinc, U0 + c, s * (W + E - 0.2), 0, s, TOP + 0.9, 1.15, 1.75);
+      dormer(df, dCheek, zinc, U1 - 0.9, 0, 1, 0, TOP + 3.0, 0.9, 1.2, 1.2, 0.35);    // the little one up on the front of the roof
+      const stone = mat('#8a857c');
+      for (const u of [-19, -8, 3]) chimney(stone, u, 1.2, 0.8, 0.9, TOP + 2.5, TOP + 4.9);
+      // balconies down the side the ground falls away to, near the front
+      const down = B.g(0, 9) < B.g(0, -9) ? 1 : -1;
+      for (const c of cols.slice(-4, -1)) for (const r of [7.3, 10.7]) balcony(mat('#6d6862'), U0 + c, down * W, 0, down, r - 0.06, 1.7, 0.75);
+      // the restaurant: half a drum round the end of the hairpin, two storeys of red boards over a grey ground floor, with its sign
+      const r = 5.4, cu = 19.2, s0 = 13.5, AT = 7.2, pts = [[s0, r]];
+      for (let i = 0; i <= 28; i++) { const a = Math.PI * i / 28; pts.push([cu + r * Math.sin(a), r * Math.cos(a)]); }
+      pts.push([s0, -r]);
+      strip(pts, AT, (g, f) => {
+        rubble(g, 0, f.Y(0.3), f.L, f.H, STONE, MORTAR);
+        rect(g, '#b3b0a8', 0, f.Y(3.2), f.L, 2.9); for (let x = 0; x < f.L; x += 0.16) rect(g, 'rgba(0,0,0,0.12)', x, f.Y(3.2), 0.012, 2.9);
+        const door = f.L / 2;
+        for (let x = 1.1; x < f.L - 0.8; x += 1.85) if (Math.abs(x - door) > 1.2) win(g, x, f.Y(2.7), 1.45, 2.0, { frame: '#e8e5de', bars: [] });
+        rect(g, '#e9e6df', door - 0.55, f.Y(2.45), 1.1, 2.45); rect(g, 'rgba(0,0,0,0.25)', door - 0.5, f.Y(2.4), 0.03, 2.4); rect(g, '#2d3238', door - 0.35, f.Y(2.2), 0.7, 0.9);
+        rect(g, '#4c4c4a', 0, f.Y(3.35), f.L, 0.15);
+        rect(g, '#8c2a22', 0, f.Y(AT), f.L, AT - 3.35);
+        for (let x = 0; x < f.L; x += 0.13) rect(g, `rgba(0,0,0,${R(0.12, 0.24)})`, x, f.Y(AT), 0.014, AT - 3.35);
+        for (let x = 0.4; x < f.L - 1.5; x += 1.75) win(g, x + 0.75, f.Y(5.9), 1.42, 1.62, { frame: '#e9e6df', sw: 0.08, surround: '#e9e6df', bars: [], curtain: rnd() < 0.5, sill: '#e9e6df' });
+        rect(g, '#6e1f19', 0, f.Y(AT), f.L, 0.12);
+        rect(g, '#1d5428', door - 3.9, f.Y(7.06), 7.8, 1.0); g.strokeStyle = '#e1bf3c'; g.lineWidth = 0.05; g.strokeRect(door - 3.84, f.Y(7.0), 7.68, 0.88);
+        text(g, 'GLETSCHER - RESTAURANT', door, f.Y(6.6), 0.4, '#e6c43e'); text(g, 'BELVEDERE', door, f.Y(6.2), 0.36, '#e6c43e', { spacing: 0.04 });
+      });
+      const sh = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, -v)));
+      add(gravel, new THREE.ShapeGeometry(sh, 6).rotateX(-Math.PI / 2).translate(0, AT, 0));
+      box(mat('#6b6d6f', 0.5), cu + r - 0.1, cu + r + 0.75, -1.3, 1.3, 3.22, 3.32);     // the awning over the door
+    };
+
+    LANDMARKS['Belvedere'].door = [25.5, 0];
+
+    LANDMARKS['Hôtel Glacier du Rhône'] = () => {     // the Seilers' grand hotel at Gletsch: cream plaster and red shutters, slate roofs, and a granite tower with its name
+      const CREAM = '#e5d29d', TOP = 14.6, TT = 19.3, UP = [4.9, 8.35, 11.8];
+      const ws = { frame: '#f1eee6', shutters: 'louver', sc: '#a3241c', sill: '#d8d0bd' };
+      const facade = up => (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, CREAM); ashlar(g, 0, f.Y(0.75), f.L, f.H, '#8e8a82', 0.9, 0.38); eaves(g, f, 1.0, 0.3);
+        if (f.L < 3) return;
+        for (const c of spaced(f.L, 3.45)) {
+          win(g, c, f.Y(3.3), 1.2, 2.3, { ...ws, arch: true, box: rnd() < 0.35, curtain: rnd() < 0.5 });
+          for (const r of up) win(g, c, f.Y(r + 1.75), 1.15, 1.75, { ...ws, box: rnd() < 0.2, curtain: rnd() < 0.5 });
+        }
+      };
+      box4(-28.4, -5.3, -11, 5.4, TOP, facade(UP), ['+u']);
+      box4(3.7, 39.5, -9.5, 5.4, TOP, facade(UP), ['-u']);
+      box4(-39.6, -5.3, 5.4, 10, 11.0, facade(UP.slice(0, 2)), ['-v']);
+      wall([-28.4, 5.4], [-39.6, 5.4], 11.0, (g, f) => facade(UP.slice(0, 2))(g, f));
+      box4(12.9, 19.6, 5.4, 10.9, TOP, facade(UP), ['-v']);
+      box4(-5.3, 3.7, -11.4, 5.4, TT, (g, f) => {          // the tower: granite ashlar with quoins, balconies on three floors, the name, and arched windows at the top
+        ashlar(g, 0, 0, f.L, f.H, '#a29e95', 1.1, 0.42);
+        for (let y = f.Y(TT), i = 0; y < f.Y(0); y += 0.42, i++) for (const x of [0, f.L - (i % 2 ? 0.55 : 0.95)]) rect(g, tone('#bdb9af', R(0.95, 1.05)), x, y + 0.02, i % 2 ? 0.55 : 0.95, 0.38);
+        rect(g, '#b8b4aa', 0, f.Y(TT - 0.1), f.L, 0.45); rect(g, 'rgba(0,0,0,0.35)', 0, f.Y(TT - 0.55), f.L, 0.06);
+        eaves(g, f, 1.2, 0.3);
+        const front = f.side === '-v', cols = front ? [-2.7, 0, 2.7].map(c => f.L / 2 + c) : spaced(f.L, 3.45);
+        for (const c of cols) {
+          if (!(front && Math.abs(c - f.L / 2) < 1)) win(g, c, f.Y(3.3), 1.2, 2.3, { ...ws, arch: true, sw: 0.12, surround: '#c4c0b6' });
+          for (const r of UP) win(g, c, f.Y(r + (front ? 2.2 : 1.75)), 1.15, front ? 2.2 : 1.75, { ...ws, sw: 0.1, surround: '#c4c0b6', curtain: rnd() < 0.5 });
+          for (const d of [-0.42, 0, 0.42]) win(g, c + d, f.Y(17.75), 0.34, 1.6, { frame: '#e8e4da', arch: true, sw: 0.06, surround: '#c4c0b6', bars: [0.5] });
+        }
+        if (front) {
+          win(g, f.L / 2, f.Y(3.0), 1.7, 3.0, { frame: '#4a3326', arch: true, sw: 0.18, surround: '#c4c0b6', bars: [0.33], sky: '#4a3326' });
+          text(g, 'HOTEL', f.L / 2, f.Y(15.45), 0.5, '#1c1713', { stroke: '#b8954a', sw: 0.03, spacing: 0.1 });
+          text(g, 'GLACIER DU RHONE', f.L / 2, f.Y(14.55), 0.56, '#1c1713', { stroke: '#b8954a', sw: 0.03 });
+        }
+      });
+      const redTrim = mat('#8f241c', 0.85);
+      hip(slate, -28.4, 3.15, -11, 5.4, TOP, 4.2, 0.55, redTrim);
+      hip(slate, -4.75, 39.5, -9.5, 5.4, TOP, 4.2, 0.55, redTrim);
+      hip(slate, -5.3, 3.7, -11.4, 5.4, TT, 3.0, 0.45, redTrim);
+      hip(slate, -39.6, -5.3, 5.4, 10, 11.0, 1.9, 0.45, redTrim);
+      hip(slate, 12.9, 19.6, 5.4, 10.9, TOP, 2.8, 0.5, redTrim);
+      const darkSlate = mat('#3b4046', 0.7), df = dormerFront(1.3, 1.9, (g, f) => { rect(g, '#3b4046', 0, 0, f.L, f.H); win(g, f.L / 2, 0.25, 0.95, 1.4, { frame: '#f1eee6', curtain: rnd() < 0.5 }); });
+      for (const [u0, u1, v0] of [[-28.4, -5.3, -11], [3.7, 39.5, -9.5]]) spaced(u1 - u0, 3.45).forEach((c, i) => { if (i % 2 === 0) dormer(df, darkSlate, slate, u0 + c, v0 + 0.6, 0, -1, TOP + 0.3, 1.3, 1.9, 5); });
+      const spire = new THREE.ConeGeometry(0.5, 4.2, 8).translate(-0.8, TT + 3.0 + 2.1, -6.9); add(darkSlate, spire);
+      add(mat('#c9a443', 0.35), new THREE.SphereGeometry(0.17, 10, 8).translate(-0.8, TT + 7.3, -6.9));
+      const chim = mat('#b9ad8a');
+      for (const [u, v] of [[-22, -2], [-12, -2], [10, -1.5], [22, -1.5], [33, -1.5]]) chimney(chim, u, v, 0.8, 1.0, TOP + 2, TOP + 5.3);
+      for (const y of [4.85, 8.3, 11.75]) balcony(mat('#8d8a83'), -0.8, -11.4, 0, -1, y, 7.4, 1.1);
+      box(mat('#8a867e'), -2.6, 1.0, -12.6, -11.4, B.bot, 0.18); box(mat('#8a867e'), -2.6, 1.0, -12.0, -11.4, B.bot, 0.36);     // the entrance steps
+    };
+
+    LANDMARKS['Hôtel Glacier du Rhône'].door = [-0.8, -12.8];
+
+    LANDMARKS['Hotel Furkablick'] = () => {     // 1893 at the top of the pass: a tall weathered block with red and striped shutters and iron balconies, and a lower gabled wing
+      const PL = '#d2c3ae', TT = 16.2, KR = [0.9, 4.3, 7.5, 10.7, 13.8];
+      const ws = { frame: '#efece6', sc: '#a8261f', sill: '#d4ccbf' };
+      const pick = () => { const r = rnd(); return r < 0.45 ? { ...ws, shutters: 'stripe', closed: true } : { ...ws, shutters: 'board', curtain: r < 0.75 }; };
+      box4(1.5, 13.4, -7.7, 6.1, TT, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, PL, 0.05);
+        g.fillStyle = 'rgba(150,140,128,0.5)';                                        // the ashlar lines painted on the plaster, and quoins at the corners
+        for (let y = f.Y(TT) + 0.55, i = 0; y < f.Y(0); y += 0.55, i++) { g.fillRect(0, y, f.L, 0.02); for (let x = (i % 2) * 0.65; x < f.L; x += 1.3) g.fillRect(x, y, 0.02, 0.55); }
+        for (let y = f.Y(TT), i = 0; y < f.Y(0); y += 0.55, i++) for (const x of [0, f.L - (i % 2 ? 0.45 : 0.8)]) { rect(g, tone(PL, 1.04), x, y + 0.02, i % 2 ? 0.45 : 0.8, 0.51); }
+        for (const h of [3.6, 6.8]) { rect(g, '#efe9df', 0, f.Y(h + 0.18), f.L, 0.18); rect(g, 'rgba(0,0,0,0.2)', 0, f.Y(h), f.L, 0.04); }
+        ashlar(g, 0, f.Y(0.5), f.L, f.H, '#8b857b', 0.8, 0.4); eaves(g, f, 1.6, 0.4);
+        const cols = spaced(f.L, 2.75);
+        for (const r of KR) for (const c of cols) win(g, c, f.Y(r + 1.55), 1.05, 1.55, f.side[1] === 'v' && rnd() < 0.7 ? { ...ws, shutters: 'louver', sc: '#5d7a55', closed: rnd() < 0.3 } : pick());     // green louvres down the long sides
+        if (f.side === '+u') { const b = g.createLinearGradient(0, 0, f.L, 0); b.addColorStop(0, 'rgba(80,120,185,0.25)'); b.addColorStop(0.3, 'rgba(80,120,185,0.85)'); b.addColorStop(1, 'rgba(80,120,185,0.6)'); g.fillStyle = b; g.fillRect(0.9, f.Y(13.45), f.L - 1.8, 0.85);
+          text(g, 'HOTEL FURKABLICK', f.L / 2, f.Y(12.78), 0.62, '#5a2d1e', { spacing: 0.08, shadow: 'rgba(255,255,255,0.35)' }); }
+      });
+      hip(darkTin, 1.5, 13.4, -7.7, 6.1, TT, 1.3, 1.1, mat('#2f3d34', 0.7));
+      const chim = mat('#cfc6b8');
+      for (const [u, v] of [[4.5, -2], [10.5, 2.5]]) chimney(chim, u, v, 0.7, 0.9, TT + 0.3, TT + 2.6);
+      for (const [u, r] of [[1.5 + 2.4, 7.5], [1.5 + 9.5, 7.5], [1.5 + 6.0, 10.7]]) balcony(mat('#7a746b'), u, -7.7, 0, -1, r - 0.06, 1.8, 0.8);
+      for (const [v, r] of [[-7.7 + 4.15, 10.7], [-7.7 + 9.65, 10.7], [-7.7 + 1.4, 7.5], [-7.7 + 12.4, 7.5]]) balcony(mat('#7a746b'), 13.4, v, 1, 0, r - 0.06, 1.8, 0.8);
+      // the wing: white plaster on a grey plinth, two storeys and an attic under a steep roof of dark sheet metal
+      const WT = 7.2, WR = 5.4, white = '#ebe8e1';
+      box4(-13.4, 1.5, -7.7, 4.1, WT, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, white, 0.01); rect(g, '#9b968d', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 0.8, 0.3);
+        if (f.side === '-u') {
+          for (const x of [3.0, 8.8]) win(g, x, f.Y(2.5), 1.1, 1.6, { ...ws, shutters: 'board' });
+          for (const x of [1.8, 4.4, 7.4, 10.0]) win(g, x, f.Y(5.6), 1.05, 1.6, { ...ws, curtain: rnd() < 0.6 });
+          rect(g, 'rgba(80,120,185,0.7)', 2.0, f.Y(8.15), f.L - 4.0, 0.72); text(g, 'FURKABLICK', f.L / 2 + 1.4, f.Y(7.6), 0.55, '#8a3b22', { spacing: 0.12 });
+          for (const x of [f.L / 2 - 1.5, f.L / 2 + 1.5]) win(g, x, f.Y(10.2), 1.0, 1.4, { ...ws, shutters: 'board' });
+          win(g, f.L / 2, f.Y(11.8), 0.7, 0.8, { ...ws, shutters: 'stripe', closed: true });
+        } else if (f.side !== '+u') {
+          const green = { ...ws, shutters: 'louver', sc: '#2f6a3a' };
+          for (const c of spaced(f.L, 2.4)) { win(g, c, f.Y(2.5), 1.0, 1.55, green); win(g, c, f.Y(5.6), 1.0, 1.55, { ...green, closed: rnd() < 0.6 }); }
+          if (f.side === '-v') { rect(g, 'rgba(80,120,185,0.7)', 1.6, f.Y(3.75), 2.6, 0.5); text(g, 'REST', 2.9, f.Y(3.37), 0.36, '#8a3b22'); }
+        }
+      }, ['+u'], { '-u': WR });
+      gable(darkTin, -13.4, 1.5, -7.7, 4.1, WT, WR, 0.7, 0.6, 0, mat('#dedad2', 0.85));
+      const df = dormerFront(3.0, 2.0, (g, f) => { rect(g, white, 0, 0, f.L, f.H); for (const x of [0.8, 2.2]) win(g, x, 0.25, 0.85, 1.35, { ...ws, shutters: 'louver', sc: '#2f6a3a', closed: true }); });
+      for (const u of [-9.6, -3.4]) dormer(df, mat(white), darkTin, u, -7.0, 0, -1, WT + 0.6, 3.0, 2.0, 3, 0.9);
+    };
+    LANDMARKS['Hotel Furkablick'].door = [-6, -8.5];
+
+    const GRANITE = ['#8d877c', '#9a9387', '#7e796f', '#a39c8f', '#857c70', '#958f86', '#76716a'];
+    const flatRoof = (u0, u1, v0, v1, y, m = gravel, lip = mat('#8a8780')) => { box(lip, u0 - 0.15, u1 + 0.15, v0 - 0.15, v1 + 0.15, y - 0.1, y + 0.3); box(m, u0 + 0.3, u1 - 0.3, v0 + 0.3, v1 - 0.3, y + 0.3, y + 0.34); };
+    const railing = (u0, u1, v0, v1, y, h = 1.0) => { for (const f of [[V(u0, y, v0), V(u1, y, v0)], [V(u1, y, v0), V(u1, y, v1)], [V(u1, y, v1), V(u0, y, v1)], [V(u0, y, v1), V(u0, y, v0)]]) { const L = f[0].distanceTo(f[1]); add(iron, poly([f[0], f[1], f[1].clone().setY(y + h), f[0].clone().setY(y + h)], [[0, 0], [L, 0], [L, 1], [0, 1]])); } };
+
+    LANDMARKS['Grimsel Hospiz'] = () => {     // 1932, on its rock above the lake: granite, red shutters, stepped gables and two round towers, its name across the front
+      const TOP = 15.6, U0 = -9.5, U1 = 13, V0 = -12, V1 = 6, RISE = 9, rows = [0.9, 4.0, 7.1, 10.2, 13.3];
+      const ws = { frame: '#e9e5dc', shutters: 'board', sc: '#b0281f', sill: '#c9c3b6', sw: 0.12, surround: '#b3ab9c' };
+      box4(U0, U1, V0, V1, TOP, (g, f) => {
+        ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.95, 0.46); eaves(g, f, 0.8, 0.25);
+        const front = f.side === '-v', end = f.side[1] === 'u', cols = spaced(f.L, 2.6);
+        for (const r of end ? [...rows, 16.6, 19.6] : rows) for (const c of cols) {
+          if (r > TOP && Math.abs(c - f.L / 2) > (f.L / 2) * (1 - (r + 1.6 - TOP) / RISE) - 0.9) continue;      // up in the gable, only where it is wide enough
+          if (front && r === 10.2 && Math.abs(c - f.L / 2) < 5.5) continue;                                       // the name takes this row
+          win(g, c, f.Y(r + 1.5), 1.0, 1.5, { ...ws, curtain: rnd() < 0.5 });
+        }
+        if (front) { text(g, 'HOTEL', f.L / 2, f.Y(11.75), 0.62, '#2b2622', { spacing: 0.1 }); text(g, 'GRIMSEL HOSPIZ', f.L / 2, f.Y(10.75), 0.72, '#2b2622', { spacing: 0.06 }); }
+      }, [], { '-u': steps(TOP, RISE, 4), '+u': steps(TOP, RISE, 4) });
+      gable(slate, U0 + 0.3, U1 - 0.3, V0, V1, TOP, RISE, 0.4, 0, 0);
+      const df = dormerFront(1.1, 1.5, (g, f) => { rect(g, '#3b4046', 0, 0, f.L, f.H); win(g, f.L / 2, 0.2, 0.8, 1.15, { frame: '#e9e5dc' }); });
+      for (const c of spaced(U1 - U0 - 3, 2.6)) for (const sd of [-1, 1]) dormer(df, mat('#3b4046', 0.7), slate, U0 + 1.5 + c, sd < 0 ? V0 + 1.3 : V1 - 1.3, 0, sd, TOP + 1.3, 1.1, 1.5, 2.5);
+      for (const [u, v] of [[-3, -1.5], [9, 2]]) chimney(mat('#8f897e'), u, v, 0.9, 0.9, TOP + RISE - 2, TOP + RISE + 1.4);
+      for (const [cu, cv] of [[U0 + 0.4, V0 + 0.4], [U1 - 0.4, V0 + 0.4]]) {      // the round towers on the front corners, under cones of slate
+        const r = 2.5, TT = 12.5, pts = []; for (let i = 32; i >= 0; i--) { const a = i / 32 * Math.PI * 2; pts.push([cu + r * Math.cos(a), cv + r * Math.sin(a)]); }
+        strip(pts, TT, (g, f) => { ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.8, 0.46); for (const r of rows.slice(0, 4)) for (const c of spaced(f.L, 4)) win(g, c, f.Y(r + 1.3), 0.7, 1.3, { ...ws, shutters: null, sw: 0.1 }); });
+        const cone = new THREE.ConeGeometry(r + 0.35, 4.6, 24, 1, true).translate(cu, TT + 2.3, cv), uvc = cone.attributes.uv; for (let i = 0; i < uvc.count; i++) uvc.setXY(i, uvc.getX(i) * 2 * Math.PI * r, uvc.getY(i) * 5.2);
+        add(slate, cone);
+      }
+      // the annex behind, flat-roofed, and the low restaurant wing with the terrace on its roof
+      box4(-50, U0, 0, 13, 10.2, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#c4c0b8'); for (const r of [0.9, 4.0, 7.1]) for (const c of spaced(f.L, 2.4)) win(g, c, f.Y(r + 1.4), 1.3, 1.4, { frame: '#d8d5ce', bars: [] }); }, ['+u']);
+      flatRoof(-50, U0, 0, 13, 10.2);
+      box4(U1, 50, -14, 3, 4.2, (g, f) => { ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.95, 0.46); for (const c of spaced(f.L, 3.0)) win(g, c, f.Y(3.3), 2.0, 2.3, { frame: '#3a3a3a', bars: [] }); }, ['-u']);
+      flatRoof(U1, 50, -14, 3, 4.2, mat('#9a948a')); railing(U1, 50, -14, 3, 4.55);
+    };
+    LANDMARKS['Grimsel Hospiz'].door = [2, -14];
+
+    LANDMARKS['Handegg'] = () => {     // the Hotel Handeck: sand-coloured plaster, white shutters, carved gables and balconies, a glass veranda
+      const SAND = '#ccb796', ws = { frame: '#f1efe9', shutters: 'board', sc: '#f2efe8', sill: '#e6e1d6' };
+      const paint = rows => (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, SAND); rect(g, '#8f877a', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 1.4, 0.35);
+        const top = f.H + f.bot;
+        for (const r of rows) for (const c of spaced(f.L, 2.7)) if (r + 1.5 < f.top - 0.3 || Math.abs(c - f.L / 2) < f.L / 2 - (r + 1.6 - f.top) * 1.9) win(g, c, f.Y(r + 1.5), 1.05, 1.5, { ...ws, curtain: rnd() < 0.5 });
+        if (f.side === '+v') text(g, 'HOTEL HANDECK', f.L / 2, f.Y(3.55), 0.55, '#3c3a37', { spacing: 0.08 });
+      };
+      const BROWN = mat('#3d2c22', 0.8), roof = tiled(2, seams('#4a3b33', 0.33), { rough: 0.7 });
+      box4(-12.9, 11, -2, 13.5, 12.6, paint([0.9, 4.0, 7.1, 10.2, 13.3]), [], { '-u': 6.2, '+u': 6.2 });
+      gable(roof, -12.9, 11, -2, 13.5, 12.6, 6.2, 1.0, 0.9, 0.9, BROWN);
+      box4(2, 18.3, -13.7, -2, 9.5, paint([0.9, 4.0, 7.1, 10.2]), ['+v'], { '-v': 5.8 });
+      across(() => gable(roof, -13.7, -1.5, 2, 18.3, 9.5, 5.8, 1.0, 0.9, 0, BROWN));
+      for (const [u, r] of [[-6, 7.1], [0, 7.1], [6, 7.1], [-3, 4.0], [3, 4.0]]) balcony(mat('#efece5'), u, 13.5, 0, 1, r - 0.1, 2.0, 0.9);
+      box4(-19, -12.9, 0.4, 6.2, 3.4, (g, f) => { rect(g, '#e9e6df', 0, 0, f.L, f.H); for (const c of spaced(f.L, 1.6)) win(g, c, f.Y(3.0), 1.3, 2.6, { frame: '#e9e6df', bars: [] }); }, ['+u']);
+      flatRoof(-19, -12.9, 0.4, 6.2, 3.4, mat('#d7d3cb'));
+    };
+
+    LANDMARKS['Hotel Grimselpasshöhe'] = () => {     // at the top by the Totensee: pale grey plaster under a grey metal roof with a long dormer, its ground floor boarded up
+      const TOP = 11.6, U0 = -2, U1 = 8, V0 = -10, V1 = 10, grey = tiled(2, seams('#8d9194', 0.5), { rough: 0.55, metal: 0.1 });
+      const ws = { frame: '#5c6064', shutters: 'board', sc: '#7d8185', sill: '#c9c9c4' };
+      box4(U0, U1, V0, V1, TOP, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#e3e3df', 0.01); eaves(g, f, 1.0, 0.3);
+        for (const c of spaced(f.L, 2.8)) {
+          for (const r of [3.9, 6.9, 9.9, 12.9]) if (r + 1.4 < TOP - 0.3 || Math.abs(c - f.L / 2) < f.L / 2 - (r + 1.6 - TOP) * 1.6) win(g, c, f.Y(r + 1.4), 1.0, 1.4, { ...ws, shutters: null });
+          rect(g, '#6e5a44', c - 1.2, f.Y(3.0), 2.4, 2.6); for (let x = c - 1.2; x < c + 1.2; x += 0.2) rect(g, 'rgba(0,0,0,0.25)', x, f.Y(3.0), 0.02, 2.6);       // boarded up
+        }
+        if (f.side === '+u') { rect(g, '#f4f3ef', f.L / 2 - 5.2, f.Y(3.75), 10.4, 0.75); rect(g, '#e8b818', f.L / 2 - 5.05, f.Y(3.68), 0.6, 0.6); text(g, 'HOTEL GRIMSEL PASSHÖHE', f.L / 2 + 0.4, f.Y(3.5), 0.5, '#2b2b2b', { font: 'Arial, Helvetica, sans-serif', spacing: 0.04 }); }
+      }, [], { '-v': 5.5, '+v': 5.5 });
+      across(() => gable(grey, V0, V1, U0, U1, TOP, 5.5, 0.7, 0.5, 0.5, mat('#d8d8d4')));
+      const df = dormerFront(8, 1.7, (g, f) => { rect(g, '#e3e3df', 0, 0, f.L, f.H); for (const c of spaced(f.L, 2)) win(g, c, 0.2, 0.9, 1.2, { ...ws, shutters: null }); });
+      dormer(df, mat('#e3e3df'), grey, U1 - 1.0, 0, 1, 0, TOP + 1.2, 8, 1.7, 3, 0.15);
+      box4(-10.5, U0, -10, 3.7, 6.4, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#dcdcd8'); for (const r of [0.9, 3.9]) for (const c of spaced(f.L, 2.8)) win(g, c, f.Y(r + 1.4), 1.0, 1.4, { ...ws, shutters: null }); }, ['+u']);
+      flatRoof(-10.5, U0, -10, 3.7, 6.4);
+    };
+    LANDMARKS['Hotel Grimselpasshöhe'].door = [10, 0];
+
+    LANDMARKS['Hotel Alpenrösli'] = () => {     // a dark timber chalet on a stone ground floor, geraniums at its windows
+      const WOOD = '#5b3b26', ws = { frame: '#efe9dc', shutters: 'board', sc: '#7a2a1c', box: true };
+      const paint = (g, f) => {
+        for (let x = 0; x < f.L; x += 0.18) rect(g, tone(WOOD, R(0.8, 1.15)), x, 0, 0.18, f.H);
+        for (let x = 0; x < f.L; x += 0.18) rect(g, 'rgba(0,0,0,0.35)', x, 0, 0.02, f.H);
+        rubble(g, 0, f.Y(2.9), f.L, f.H, GRANITE, '#a7a194');
+        for (const r of [0.9, 3.9]) for (const c of spaced(f.L, 2.6)) win(g, c, f.Y(r + 1.3), 1.0, 1.3, { ...ws, box: r > 3 });
+        if (f.side === '-v') text(g, 'ALPENRÖSLI', f.L / 2, f.Y(3.35), 0.5, '#f0e6cf', { spacing: 0.1 });
+      };
+      const roof = tiled(2, seams('#5d6266', 0.45), { rough: 0.6, metal: 0.2 });
+      box4(-23, 4, -4.7, 8.2, 6.2, paint, [], { '-u': 3.4, '+u': 3.4 }); gable(roof, -23, 4, -4.7, 8.2, 6.2, 3.4, 1.2, 1.0, 0.3, mat('#3d2a1c'));
+      box4(4, 23, 1.9, 10.7, 6.2, paint, ['-u'], { '+u': 2.6 }); gable(roof, 4, 23, 1.9, 10.7, 6.2, 2.6, 1.2, 0, 1.0, mat('#3d2a1c'));
+      box4(4.3, 15, -10.7, 1.9, 3.2, (g, f) => { rubble(g, 0, 0, f.L, f.H, GRANITE, '#a7a194'); for (const c of spaced(f.L, 2.2)) win(g, c, f.Y(2.6), 1.6, 1.8, { frame: '#e9e6df', bars: [] }); }, ['+v']);
+      flatRoof(4.3, 15, -10.7, 1.9, 3.2, mat('#8a8278')); railing(4.3, 15, -10.7, 1.9, 3.55);
+    };
+    LANDMARKS['Hotel Alpenrösli'].door = [0, -6];
+
+    LANDMARKS['Hôtel Grimselblick'] = () => {     // a white hotel over the lake on the Valais side, green shutters and a dark hipped roof
+      const ws = { frame: '#f1efe9', shutters: 'louver', sc: '#3f6a45' };
+      box4(-13, 13, -9.1, 6.3, 9.4, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#ecebe6'); rect(g, '#9c978e', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 1.0, 0.3);
+        for (const r of [0.9, 3.9, 6.9]) for (const c of spaced(f.L, 2.7)) win(g, c, f.Y(r + 1.45), 1.05, 1.45, { ...ws, curtain: rnd() < 0.4 });
+        if (f.side === '-v') text(g, 'HOTEL GRIMSELBLICK', f.L / 2, f.Y(3.4), 0.5, '#3a3a38', { spacing: 0.06 });
+      });
+      hip(slate, -13, 13, -9.1, 6.3, 9.4, 4.0, 0.7, mat('#e6e3dc'));
+    };
+    LANDMARKS['Hôtel Grimselblick'].door = [0, -10];
+
+    // timber walls: boards running up the wall, darker in their joints, a few weathered darker
+    const boards = (g, x, y, w, h, base, bw = 0.2) => { for (let xx = x; xx < x + w; xx += bw) { rect(g, tone(base, R(0.85, 1.12)), xx, y, bw, h); rect(g, 'rgba(0,0,0,0.33)', xx, y, 0.02, h); } };
+    const logs = (g, x, y, w, h, base) => { for (let yy = y; yy < y + h; yy += 0.24) { rect(g, tone(base, R(0.86, 1.1)), x, yy, w, 0.24); rect(g, 'rgba(0,0,0,0.38)', x, yy + 0.21, w, 0.03); rect(g, tone(base, 1.18, 0.4), x, yy, w, 0.03); } };
+    const shingles = (g, x, y, w, h, base) => { rect(g, tone(base, 0.7), x, y, w, h); for (let r = 0, yy = y; yy < y + h; r++, yy += 0.11) for (let xx = x - (r % 2) * 0.05; xx < x + w; xx += 0.1) { rect(g, tone(base, R(0.82, 1.12)), xx + 0.008, yy, 0.085, 0.1); rect(g, 'rgba(0,0,0,0.25)', xx + 0.008, yy + 0.085, 0.085, 0.015); } };
+    const chaletRoof = tiled(2, (g, m) => { rect(g, '#3e3530', 0, 0, m, m); for (let r = 0, y = 0; y < m; r++, y += 0.16) for (let x = -(r % 2) * 0.1; x < m; x += 0.2) { g.fillStyle = tone('#5a4c42', R(0.75, 1.15)); g.fillRect(x + 0.01, y + 0.01, 0.18, 0.15); } }, { rough: 0.85 });
+
+    LANDMARKS['Hotel Wetterhorn'] = () => {     // under the Wetterhorn at the foot of the climb: a broad chalet of pale larch, its gable over the road, and an older dark one behind
+      const LARCH = '#c48748', ws = { frame: '#f0e9db', shutters: null, box: true, sill: '#8a5a32' };
+      box4(-4.9, 15.7, -8, 6.9, 9.4, (g, f) => {
+        boards(g, 0, 0, f.L, f.H, LARCH, 0.16); plaster(g, 0, f.Y(3.2), f.L, f.H, '#ebe6dc'); rect(g, '#7f7a72', 0, f.Y(0.4), f.L, f.H); eaves(g, f, 1.6, 0.45);
+        for (let i = 0; i < 2; i++) rect(g, tone(LARCH, 0.6), 0, f.Y(6.3 + i * 3.1), f.L, 0.12);        // the floors' beams
+        for (const c of spaced(f.L, 1.9)) { win(g, c, f.Y(5.5), 1.2, 1.4, ws); win(g, c, f.Y(8.6), 1.2, 1.4, ws); }
+        for (const c of spaced(f.L, 3.0)) win(g, c, f.Y(2.7), 2.0, 2.0, { frame: '#efe9dc', bars: [] });
+        if (f.side === '+u') { for (const c of spaced(f.L * 0.5, 1.5)) win(g, f.L * 0.25 + c, f.Y(11.6), 0.95, 1.2, ws); text(g, 'HOTEL WETTERHORN', f.L / 2, f.Y(10.0), 0.5, '#3a2414', { spacing: 0.08 }); }
+      }, ['-u'], { '+u': 4.6 });
+      gable(chaletRoof, -4.9, 15.7, -8, 6.9, 9.4, 4.6, 1.4, 0, 1.8, mat('#7a4f2c'));
+      box4(-15.7, -4.9, -6.3, 15.2, 8.0, (g, f) => {
+        logs(g, 0, 0, f.L, f.H, '#5c3b24'); plaster(g, 0, f.Y(2.8), f.L, f.H, '#e8e3d8'); eaves(g, f, 1.4, 0.45);
+        for (const c of spaced(f.L, 2.0)) { win(g, c, f.Y(5.3), 0.9, 1.2, { frame: '#f0e9db', shutters: 'board', sc: '#2f5a33', box: true }); win(g, c, f.Y(2.3), 0.9, 1.3, { frame: '#f0e9db' }); }
+      }, [], { '-v': 4.4, '+v': 4.4 });
+      across(() => gable(chaletRoof, -6.3, 15.2, -15.7, -4.9, 8.0, 4.4, 1.3, 1.2, 1.2, mat('#3a2616')));
+    };
+    LANDMARKS['Hotel Wetterhorn'].door = [17, 0];
+
+    LANDMARKS['Berghotel Grosse Scheidegg'] = () => {     // at the top: walls of grey shingles on a white plinth, red shutters, a gabled roof and a little porch
+      const ws = { frame: '#f3f1ec', shutters: 'board', sc: '#b4261c', sill: '#e8e5de' };
+      box4(-9.5, 9.5, -8.3, 6, 8.6, (g, f) => {
+        shingles(g, 0, 0, f.L, f.H, '#9a979b'); plaster(g, 0, f.Y(1.9), f.L, f.H, '#efede8'); eaves(g, f, 0.9, 0.3);
+        for (const c of spaced(f.L, 2.3)) { win(g, c, f.Y(4.0), 0.95, 1.4, ws); win(g, c, f.Y(7.0), 0.95, 1.4, ws); win(g, c, f.Y(1.6), 0.9, 0.9, { ...ws, shutters: null }); }
+        if (f.side[1] === 'u') for (const c of [f.L / 2 - 1.3, f.L / 2 + 1.3]) win(g, c, f.Y(10.3), 0.9, 1.3, ws);
+        if (f.side === '-v') { rect(g, '#f3f1ec', f.L * 0.62, f.Y(8.1), 3.4, 0.9); text(g, 'Berghotel', f.L * 0.62 + 1.7, f.Y(7.72), 0.32, '#3a3a3a'); text(g, 'GR. SCHEIDEGG', f.L * 0.62 + 1.7, f.Y(7.35), 0.32, '#3a3a3a'); }
+      }, [], { '-u': 5.0, '+u': 5.0 });
+      gable(tiled(2, seams('#5c5e62', 0.4), { rough: 0.7 }), -9.5, 9.5, -8.3, 6, 8.6, 5.0, 0.7, 0.6, 0.6, mat('#e8e5de'));
+      box4(-12.6, -9.5, -5, 1.5, 3.2, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#efede8'); if (f.side === '-u') win(g, f.L / 2, f.Y(2.3), 1.0, 2.1, { frame: '#6b4a2e', bars: [] }); }, ['+u'], { '-u': 1.6 });
+      gable(tiled(2, seams('#5c5e62', 0.4), { rough: 0.7 }), -12.6, -9.5, -5, 1.5, 3.2, 1.6, 0.4, 0.4, 0, mat('#e8e5de'));
+    };
+    LANDMARKS['Berghotel Grosse Scheidegg'].door = [10, -9];
+
+    LANDMARKS['Hotel Rosenlaui'] = () => {     // 1904 in the woods by the gorge: cream walls with teal shutters, three gables and two corner towers, balconies of iron
+      const TOP = 13.6, ws = { frame: '#f3efe6', shutters: 'louver', sc: '#3f8a86', sill: '#e9e3d6', sw: 0.1, surround: '#f6f2ea' };
+      const face = (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#efe8cf'); eaves(g, f, 1.0, 0.25);
+        for (const h of [3.6, 6.8, 10.0]) rect(g, '#f7f3ea', 0, f.Y(h + 0.2), f.L, 0.2);
+        rect(g, '#d9b56a', 0, f.Y(3.3), f.L, 0.5);                                                   // the awnings along the ground floor
+        for (let x = 0; x < f.L; x += 0.5) rect(g, x % 1 < 0.5 ? '#c99a4a' : '#e8cf8e', x, f.Y(3.3), 0.25, 0.5);
+        for (const c of spaced(f.L, 2.3)) { win(g, c, f.Y(2.7), 1.2, 2.2, { frame: '#e9e3d6', bars: [] }); for (const r of [4.3, 7.5, 10.7, 13.9]) if (r + 1.6 < f.top || Math.abs(c - f.L / 2) < 2.5 || f.side[1] === 'v') win(g, c, f.Y(r + 1.6), 1.0, 1.6, ws); }
+        if (f.side === '+v') { rect(g, '#1f5a3a', f.L / 2 - 2.6, f.Y(13.55), 5.2, 0.6); text(g, 'HOTEL ROSENLAUI', f.L / 2, f.Y(13.08), 0.4, '#e9cf6a', { spacing: 0.04 }); }
+      };
+      box4(-11, 11, -6.1, 6.1, TOP, face);
+      hip(slate, -11, 11, -6.1, 6.1, TOP, 4.4, 0.5, mat('#f3efe6'));
+      for (const [u, hw] of [[-6.2, 2.0], [0, 2.5], [6.2, 2.0]]) {           // the bays under the front's three gables, rising through the roof
+        wall([u - hw, 6.35], [u + hw, 6.35], TOP + 1.2, (g, f) => { face(g, { ...f, side: 'bay' }); win(g, f.L / 2, f.Y(16.6), 0.8, 1.0, ws); }, hw * 1.1);
+        across(() => gable(slate, 2, 6.7, u - hw, u + hw, TOP + 1.2, hw * 1.1, 0.25, 0, 0.35, mat('#f3efe6')));
+      }
+      for (const u of [-10.2, 10.2]) {                                      // the corner towers, under steep pyramids with a finial
+        box4(u - 1.4, u + 1.4, 3.3, 6.5, TOP + 2.0, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#efe8cf'); for (const r of [4.3, 7.5, 10.7, 13.9]) win(g, f.L / 2, f.Y(r + 1.6), 0.9, 1.6, ws); });
+        hip(slate, u - 1.4, u + 1.4, 3.3, 6.5, TOP + 2.0, 3.0, 0.3, mat('#f3efe6'));
+        add(mat('#2f3236', 0.5), new THREE.CylinderGeometry(0.03, 0.05, 1.2, 6).translate(u, TOP + 5.6, 4.9));
+      }
+      for (const r of [4.3, 7.5, 10.7]) for (const u of [-6.2, 0, 6.2]) balcony(mat('#e9e3d6'), u, 6.35, 0, 1, r - 0.1, 3.0, 0.7);
+    };
+    LANDMARKS['Hotel Rosenlaui'].door = [0, 8];
+
+    LANDMARKS['Schwarzwaldalp'] = () => {     // the chalet hotel at the head of the valley: ochre timber over a white ground floor, red shutters, deep eaves
+      const WOOD = '#c99a55', ws = { frame: '#f2eee5', shutters: 'board', sc: '#b02a20', box: true };
+      box4(-8.6, 8.8, -6.7, 4.6, 6.6, (g, f) => {
+        boards(g, 0, 0, f.L, f.H, WOOD, 0.18); plaster(g, 0, f.Y(3.1), f.L, f.H, '#efebe3'); eaves(g, f, 1.4, 0.4);
+        for (const c of spaced(f.L, 2.2)) { win(g, c, f.Y(5.6), 1.0, 1.3, ws); win(g, c, f.Y(2.5), 1.0, 1.4, { ...ws, box: false }); }
+        if (f.side[1] === 'u') win(g, f.L / 2, f.Y(8.6), 0.9, 1.1, ws);
+        if (f.side === '-v') { rect(g, '#b02a20', f.L / 2 - 2.3, f.Y(3.4), 4.6, 0.36); text(g, 'Chalet-Hotel Schwarzwaldalp', f.L / 2, f.Y(3.12), 0.22, '#f4efe4'); }
+      }, [], { '-u': 3.4, '+u': 3.4 });
+      gable(chaletRoof, -8.6, 8.8, -6.7, 4.6, 6.6, 3.4, 1.4, 1.3, 1.3, mat('#6a4424'));
+      for (const u of [-4, 0, 4]) balcony(mat('#8a5a32'), u, -6.7, 0, -1, 3.45, 3.0, 0.8);
+    };
+    LANDMARKS['Schwarzwaldalp'].door = [0, -8];
+
+    for (const h of real.osm.houses) {
+      const model = LANDMARKS[h[8]]; if (!model) continue;
+      const [x, z, w, d, ang] = h, c = Math.cos(ang), s = Math.sin(ang), at = (u, v) => meshH(x + u * c - v * s, z + u * s + v * c);
+      const y0 = at(...(model.door || [0, 0])), g = (u, v) => at(u, v) - y0;      // the ground floor level with the ground at its door
+      let lo = 0; for (let u = -w / 2 - 6; u <= w / 2 + 6; u += 1.5) for (let v = -d / 2 - 6; v <= d / 2 + 6; v += 1.5) lo = Math.min(lo, g(u, v));
+      parts = new Map(); B = { g, bot: lo - 0.4 }; model();
+      const grp = new THREE.Group(); grp.position.set(x, y0, z); grp.rotation.y = -ang;
+      for (const [m, gs] of parts) { const mesh = new THREE.Mesh(mergeGeometries(gs), m); mesh.castShadow = m !== iron; mesh.receiveShadow = true; grp.add(mesh); }
+      scene.add(grp); landmarks++;
+    }
+    st0.landmarks = landmarks;
+  }
+
+  // Any other building a course names, from its mapped footprint and height: hotels and houses of plaster on a stone plinth, with a row of
+  // shuttered windows to each storey counted down from the eaves; barns and huts of larch boards; all under roofs of grey stone slabs.
+  if (PEAKS && real.osm.houses && real.osm.houses.some(h => !LANDMARKS[h[8]])) {
+    const HS = real.osm.houses.filter(h => !LANDMARKS[h[8]]), STOREY = 3.0, BAY = 3.4;
+    const tex = (c, aniso) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || MAX_ANISO; return t; };
+    // one bay of one storey: 256 px across 3.4 m, 256 px up 3 m
+    const [pc, pg] = canvas2d(256, 256);
+    pg.fillStyle = '#ece7dc'; pg.fillRect(0, 0, 256, 256); speck(pg, 256, 256, 228, 26, 2600);
+    for (let i = 0; i < 40; i++) { pg.fillStyle = `rgba(120,110,95,${0.03 + rnd() * 0.04})`; pg.fillRect(rnd() * 256, 0, 2 + rnd() * 6, 256); }      // streaks where the rain runs down
+    const wx = 98, ww = 60, wy = 70, wh = 112;
+    pg.fillStyle = 'rgba(60,50,40,0.25)'; pg.fillRect(wx - 3, wy - 3, ww + 6, wh + 8);                                                       // the reveal's shadow
+    const gl = pg.createLinearGradient(0, wy, 0, wy + wh); gl.addColorStop(0, '#5d6a78'); gl.addColorStop(0.45, '#1d242c'); gl.addColorStop(1, '#2a3038');
+    pg.fillStyle = '#f4f1ea'; pg.fillRect(wx, wy, ww, wh); pg.fillStyle = gl; pg.fillRect(wx + 5, wy + 5, ww - 10, wh - 10);
+    pg.fillStyle = '#f4f1ea'; pg.fillRect(wx + ww / 2 - 2, wy, 4, wh); pg.fillRect(wx, wy + wh * 0.38, ww, 4);                                 // mullion and transom
+    pg.fillStyle = '#d8d2c4'; pg.fillRect(wx - 8, wy + wh, ww + 16, 7);                                                                       // the sill
+    for (const sx of [wx - 34, wx + ww + 4]) {                                                                                                 // shutters, folded back
+      pg.fillStyle = '#3e5a3e'; pg.fillRect(sx, wy - 2, 30, wh + 4);
+      pg.fillStyle = 'rgba(0,0,0,0.28)'; for (let y = wy + 4; y < wy + wh; y += 6) pg.fillRect(sx + 3, y, 24, 2);
+      pg.fillStyle = 'rgba(255,255,255,0.12)'; pg.fillRect(sx, wy - 2, 30, 3);
+    }
+    // larch boards, weathered dark, with a small window
+    const [bc, bg] = canvas2d(256, 256);
+    for (let x = 0; x < 256; x += 16) { const l = 52 + rnd() * 22 | 0; bg.fillStyle = `rgb(${l + 18},${l},${l - 16})`; bg.fillRect(x, 0, 16, 256); bg.fillStyle = 'rgba(0,0,0,0.45)'; bg.fillRect(x, 0, 2, 256); }
+    for (let i = 0; i < 500; i++) { bg.fillStyle = `rgba(20,12,6,${0.1 + rnd() * 0.2})`; bg.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 6 + rnd() * 30); }
+    bg.fillStyle = '#c9c2b2'; bg.fillRect(110, 90, 40, 46); bg.fillStyle = '#1c2026'; bg.fillRect(114, 94, 32, 38);
+    // grey stone slabs, laid in courses up the roof
+    const [sc_, sg_] = canvas2d(256, 256);
+    sg_.fillStyle = '#4a4a48'; sg_.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 32) for (let x = -((y / 32) % 2) * 20; x < 256; x += 30 + rnd() * 22) {
+      const l = 82 + rnd() * 40 | 0, w = 26 + rnd() * 24; sg_.fillStyle = `rgb(${l},${l},${l - 4})`; sg_.fillRect(x, y + rnd() * 3, w, 30);
+      sg_.fillStyle = 'rgba(0,0,0,0.35)'; sg_.fillRect(x, y + 27, w, 4); sg_.fillStyle = `rgba(150,140,100,${rnd() * 0.25})`; sg_.fillRect(x + rnd() * w * 0.5, y + 4, w * 0.4, 12);     // the slab's shadow, and lichen
+    }
+    const scale = (bayW, bayH, wall) => s => {      // the texture repeated by the metre on each instance, a storey to a row counted down from the top
+      s.vertexShader = 'varying float vBy, vTop, vEdge, vH; varying vec2 vWp;\n' + (wall ? 'attribute float aH;\n' : '') + s.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+        vH = ${wall ? 'aH' : '99.'};
+        vTop = 9.; vEdge = 9.; vWp = vec2(0.);
+        #ifdef USE_INSTANCING
+          float sx = length(instanceMatrix[0].xyz), sy = length(instanceMatrix[1].xyz), sz = length(instanceMatrix[2].xyz), fw = abs(normal.x) > 0.5 ? sz : sx;
+          ${wall ? `vMapUv = vec2(uv.x * max(1., floor(fw / ${bayW.toFixed(1)} + 0.5)), 1. + (uv.y - 1.) * sy / ${bayH.toFixed(1)});
+          vBy = position.y * sy; vTop = (1. - position.y) * sy; vEdge = min(uv.x, 1. - uv.x) * fw; vWp = vec2(uv.x * fw, vBy);` : `vMapUv = uv * vec2(sx / ${bayW.toFixed(1)}, length(vec2(sz * 0.5, sy)) / ${bayH.toFixed(1)}); vBy = 9.;`}
+        #endif`);
+      if (wall) s.fragmentShader = 'varying float vBy, vTop, vEdge, vH; varying vec2 vWp;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        { float hh = fract(sin(dot(floor(vWp * vec2(0.35, 0.5)), vec2(12.9898, 78.233))) * 43758.5453), h2 = fract(sin(dot(floor(vWp * vec2(1.3, 0.9)), vec2(39.3, 11.7))) * 43758.5453);
+          diffuseColor.rgb *= 0.9 + 0.1 * hh * (0.6 + 0.4 * h2);                                         // patches of older and newer plaster
+          diffuseColor.rgb *= mix(0.72, 1., smoothstep(0.15, 1.4, vTop));                                // in the shadow of the eaves
+          diffuseColor.rgb *= mix(0.8, 1., smoothstep(0., 0.5, vEdge));                                  // and at the corners
+          diffuseColor.rgb *= mix(vec3(0.74, 0.7, 0.64), vec3(1.), smoothstep(1.2, 2.6, vBy));          // splashed up from the ground
+          if (vBy < 1.3 || vTop > vH) {                 // a plinth of rough granite, and the foundations where the ground falls away: courses of blocks
+            vec2 bp = vWp * vec2(1.6, 2.6); bp.x += floor(bp.y) * 0.5;
+            vec2 bc = floor(bp), bf = fract(bp);
+            float j = min(min(bf.x, 1. - bf.x) * 1.6, min(bf.y, 1. - bf.y)), r = fract(sin(dot(bc, vec2(12.9898, 78.233))) * 43758.5453);
+            diffuseColor.rgb = vec3(0.47, 0.46, 0.44) * (0.9 + 0.18 * r) * mix(0.62, 1., smoothstep(0.02, 0.07, j)) * mix(0.75, 1., smoothstep(0., 0.5, vEdge));
+          }
+        }`);
+    };
+    const mat = (map, rough, bw, bh, wall, key) => { const m = new THREE.MeshStandardMaterial({ map, roughness: rough }); m.onBeforeCompile = scale(bw, bh, wall); m.customProgramCacheKey = () => key; return m; };
+    const plaster = mat(tex(pc), 0.92, BAY, STOREY, true, 'house-plaster'), boards = mat(tex(bc), 0.95, 3.0, 3.0, true, 'house-boards');
+    const slabs = mat(tex(sc_), 0.85, 1.6, 1.6, false, 'house-slabs'), gableMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+    const slope = new THREE.BufferGeometry();       // a gabled roof's two slopes: eaves along x at z = ±0.5, ridge at the top
+    slope.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, .5, .5, 0, .5, .5, 1, 0, -.5, 0, .5, .5, 1, 0, -.5, 1, 0, .5, 0, -.5, -.5, 0, -.5, -.5, 1, 0, .5, 0, -.5, -.5, 1, 0, .5, 1, 0], 3));
+    slope.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2)); slope.computeVertexNormals();
+    const gable = new THREE.BufferGeometry();       // and its two gable ends
+    gable.setAttribute('position', new THREE.Float32BufferAttribute([.5, 0, .5, .5, 0, -.5, .5, 1, 0, -.5, 0, -.5, -.5, 0, .5, -.5, 1, 0], 3)); gable.computeVertexNormals();
+    const hipG = new THREE.BufferGeometry();        // a hipped roof: four slopes up to a short ridge
+    hipG.setAttribute('position', new THREE.Float32BufferAttribute([
+      -.5, 0, -.5, -.25, 1, 0, .25, 1, 0,   -.5, 0, -.5, .25, 1, 0, .5, 0, -.5,
+      -.5, 0, .5, .5, 0, .5, .25, 1, 0,     -.5, 0, .5, .25, 1, 0, -.25, 1, 0,
+      -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
+    hipG.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: 12 }, () => [0, 0, 1, 0, 0.5, 1]).flat(), 2)); hipG.computeVertexNormals();
+    const n = HS.length, wallH = new Float32Array(n), barnH = new Float32Array(n);     // each building's own height: below it, down a slope, is its stone foundation
+    const wallG = box.clone(), barnG = box.clone(); wallG.setAttribute('aH', new THREE.InstancedBufferAttribute(wallH, 1)); barnG.setAttribute('aH', new THREE.InstancedBufferAttribute(barnH, 1));
+    const walls = new THREE.InstancedMesh(wallG, plaster, n), barns = new THREE.InstancedMesh(barnG, boards, n);
+    const roofs = new THREE.InstancedMesh(slope, slabs, n), hips = new THREE.InstancedMesh(hipG, slabs, n), flats = new THREE.InstancedMesh(box, slabs, n), ends = new THREE.InstancedMesh(gable, gableMat, n);
+    const cnt = { w: 0, b: 0, r: 0, h: 0, f: 0, e: 0 };
+    HS.forEach(([x, z, w, d, ang, h, roof, kind]) => {
+      const c = Math.cos(ang), sn = Math.sin(ang);
+      let lo = 1e9, hi = -1e9;
+      for (const [u, v] of [[0, 0], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]]) { const y = meshH(x + u * c - v * sn, z + u * sn + v * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      q.setFromAxisAngle(up, -ang);
+      hi = Math.min(hi, Math.max(lo, meshH(x, z)) + 0.3);      // stand on the ground at the middle: uphill the walls go into the slope, downhill the foundation shows
+      const wood = kind === 0 && w * d < 70 && h < 6;
+      const into = wood ? barns : walls, k = wood ? cnt.b++ : cnt.w++;
+      into.setMatrixAt(k, m4.compose(ps.set(x, lo - 0.4, z), q, sc.set(w, h + hi - lo + 0.4, d))); (wood ? barnH : wallH)[k] = h;
+      into.setColorAt(k, wood ? col.setHSL(0.07, 0.25, 0.42 + rnd() * 0.12) : kind === 2 ? col.setRGB(1, 1, 1) : col.setHSL(0.11 + rnd() * 0.03, 0.12 + rnd() * 0.2, 0.84 + rnd() * 0.1));
+      const slate = col.setHSL(0.08, 0.04, 0.5 + rnd() * 0.12), rh = Math.min(6, d * 0.38);
+      if (roof === 1) {
+        roofs.setMatrixAt(cnt.r, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 1.0, rh, d + 1.1))); roofs.setColorAt(cnt.r++, slate);
+        ends.setMatrixAt(cnt.e, m4.compose(ps.set(x, hi + h, z), q, sc.set(w, rh * d / (d + 1.1), d))); ends.setColorAt(cnt.e++, wood ? col.setHSL(0.07, 0.25, 0.4) : col.setHSL(0.11, 0.15, 0.86));
+      } else if (roof === 2) { hips.setMatrixAt(cnt.h, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 1.0, rh, d + 1.0))); hips.setColorAt(cnt.h++, slate); }
+      else { flats.setMatrixAt(cnt.f, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 0.3, 0.3, d + 0.3))); flats.setColorAt(cnt.f++, slate); }
+    });
+    walls.count = cnt.w; barns.count = cnt.b; roofs.count = cnt.r; hips.count = cnt.h; flats.count = cnt.f; ends.count = cnt.e;
+    for (const m of [walls, barns, roofs, hips, flats, ends]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+    st0.houses = cnt;
+  }
 
   // hedges and dry-stone walls, laid in short pieces that follow the ground
   const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
@@ -2165,7 +3246,8 @@ const uLid = { value: 0 }, uCloudLit = { value: new V3() }, uCloudDark = { value
         gl_FragColor = vec4(mix(uHaze, col, 0.25 + 0.75 * fade), d * fade * 0.92 * uCloud * mix(1., smoothstep(0.25, 0.6, (vW.y - cameraPosition.y) / length(vW - cameraPosition)), uLid));
       }`
   }));
-  clouds.position.y = 1400; clouds.frustumCulled = false; clouds.renderOrder = 2; scene.add(clouds);
+  clouds.position.y = PEAKS ? Math.max(1400, real.demMax + 450) : 1400;          // over a real pass, above its peaks
+  clouds.frustumCulled = false; clouds.renderOrder = 2; scene.add(clouds);
 
   const n = 700, a = new Float32Array(n * 3);
   for (let i = 0; i < n * 3; i++) a[i] = rnd() * 40;
@@ -2266,15 +3348,15 @@ const rainMesh = (() => {
   g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 1));
   const m = new THREE.LineSegments(g, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms: rainU,
-    vertexShader: `uniform float uTime; uniform vec3 uVel; attribute float aEnd; varying float vA;
+    vertexShader: `uniform float uTime; uniform vec3 uVel; attribute float aEnd; varying float vA; varying vec3 vWp;
       void main(){
         vec3 fall = vec3(1.5, -13., 0.8);
         vec3 p = mod(position + fall * uTime - cameraPosition, 30.) - 15. + cameraPosition;
-        p += (fall - uVel) * 0.03 * aEnd;
+        p += (fall - uVel) * 0.03 * aEnd; vWp = p;
         vec4 mv = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv;
         vA = smoothstep(15., 9., -mv.z) * (1. - aEnd * 0.6);
       }`,
-    fragmentShader: 'uniform vec3 uCol; uniform float uRain; varying float vA; void main(){ gl_FragColor = vec4(uCol, vA * 0.3 * uRain); }'
+    fragmentShader: 'uniform vec3 uCol; uniform float uRain; varying float vA; varying vec3 vWp;\n' + TUNNEL_GLSL + '\nvoid main(){ ' + (TUN.length ? 'if (tunnelAt(vWp).x > 0.5) discard; ' : '') + 'gl_FragColor = vec4(uCol, vA * 0.3 * uRain); }'      // no rain in a tunnel
   }));
   m.frustumCulled = false; m.renderOrder = 3; m.visible = false; scene.add(m);
   return m;
@@ -2288,15 +3370,15 @@ const snowMesh = (() => {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3));
   const m = new THREE.Points(g, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, uniforms: { uTime, uPx, uSnow, uCol: { value: new V3(1, 1.02, 1.08).multiplyScalar(hazeLum * 2.4) } },
-    vertexShader: `uniform float uTime, uPx; varying float vA;
+    vertexShader: `uniform float uTime, uPx; varying float vA; varying vec3 vWp;
       void main(){
         vec3 p = position + vec3(sin(uTime * 0.6 + position.y * 1.7) * 0.5 + uTime * 0.45, -uTime * 1.5, cos(uTime * 0.5 + position.x * 1.3) * 0.5);
-        p = mod(p - cameraPosition, 40.) - 20. + cameraPosition;
+        p = mod(p - cameraPosition, 40.) - 20. + cameraPosition; vWp = p;
         vec4 mv = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * mv;
         float d = -mv.z; gl_PointSize = clamp(0.05 * uPx / d, 1.3, 9.);
         vA = smoothstep(20., 13., d) * smoothstep(0.4, 1.6, d);
       }`,
-    fragmentShader: 'uniform vec3 uCol; uniform float uSnow; varying float vA; void main(){ float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uCol, smoothstep(0.5, 0.15, r) * vA * 0.8 * uSnow); }'
+    fragmentShader: 'uniform vec3 uCol; uniform float uSnow; varying float vA; varying vec3 vWp;\n' + TUNNEL_GLSL + '\nvoid main(){ ' + (TUN.length ? 'if (tunnelAt(vWp).x > 0.5) discard; ' : '') + 'float r = length(gl_PointCoord - 0.5); gl_FragColor = vec4(uCol, smoothstep(0.5, 0.15, r) * vA * 0.8 * uSnow); }'
   }));
   m.frustumCulled = false; m.renderOrder = 3; m.visible = false; scene.add(m);
   return m;
@@ -2314,6 +3396,7 @@ const WEATHER = {
   mist:     { sun: 5,   sunCol: [1, 0.8, 0.6], hemi: 2.6, fog: 0.0075, fogCol: hz.map(v => v * 0.95), dome: 0.6, domeH: hz, domeZ: hz.map(v => v * 0.8),
               cloud: 0.3, cLit: warmLit, cDark: warmDark, mote: 1, rays: 1.8, rain: 0, rough: 0.7, tint: 0.85, ground: 0.95, paint: 0, expo: 0.33 },
 };
+if (PEAKS) WEATHER.golden.fog = 0.00045;          // a real pass: clear mountain air, so the far peaks stand out
 // Christmas dusk: the last low sun, a blue sky closing in, light snow falling.
 WEATHER.snow = { sun: 5, sunCol: [1, 0.64, 0.46], hemi: 2.5, fog: 0.0015, fogCol: [hz[0] * 0.8, hz[1] * 0.86, hz[2] * 1.05], dome: 0.4, domeH: hz, domeZ: grey(0.26, 0.33, 0.62),
                  cloud: 0.8, cLit: grey(1.7, 1.2, 1.05), cDark: grey(0.34, 0.4, 0.62), mote: 0, rays: 0.8, rain: 0, rough: 0.5, tint: 0.62, ground: 1, paint: 0, expo: 0.38, snow: 1 };
@@ -2324,6 +3407,7 @@ WEATHER.alpsnow = { ...WEATHER.golden, sun: 6, sunCol: [1, 0.8, 0.62], hemi: 3.6
 WEATHER.alpsun = { ...WEATHER.alpine, snow: 0 };                                               // the same clear evening with nothing falling
 WEATHER.alpfresh = { ...WEATHER.alpine, snow: 0, settle: 1, hemi: 3.0, expo: 0.33, mote: 0.9, rays: 1.1 };   // the snow has stopped and the sun is back out on it
 for (const k in WEATHER) WEATHER[k].snow ??= 0;
+if (PEAKS) { const t = smooth(12, 36, SUN_ELEV); WEATHER.golden.sunCol = [1, 0.69 + 0.24 * t, 0.44 + 0.34 * t]; }      // a pass's sun: golden when it is low, nearly white by mid-morning height
 const wx = JSON.parse(JSON.stringify(WEATHER.golden));
 let wxTarget = WEATHER.golden;
 function setWeather(name, instant) {
@@ -2358,7 +3442,7 @@ function stepWeather(dt) {
   terrainMat.color.setScalar(wx.ground);                                          // wet ground is darker
   rainU.uRain.value = wx.rain; rainMesh.visible = wx.rain > 0.01;
   uSnow.value = wx.snow; snowMesh.visible = wx.snow > 0.01;
-  road.material.roughness = wx.rough; road.material.color.setScalar(wx.tint);     // wet tarmac: darker and glossier
+  for (const m of roads) { m.roughness = wx.rough; m.color.setScalar(wx.tint); }     // a wet road: darker and glossier
   renderer.toneMappingExposure = wx.expo;
 }
 document.querySelectorAll('#wx button').forEach(b => b.addEventListener('click', () => setWeather(b.dataset.w)));
@@ -2489,6 +3573,7 @@ function drawHeadUnit(kmh, w) {
 
 /* ---------- lens ---------- */
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }));
+composer.setPixelRatio(1);       // the scene at one pixel per CSS pixel, after a resize too: on a retina screen, twice that is four times the pixels and halves the frame rate
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.6, 3.5);
 composer.addPass(bloom);
@@ -2603,12 +3688,11 @@ addEventListener('resize', () => {
 });
 
 /* ---------- input: keys, slider, smart trainer ---------- */
-const START = real ? 850 : 0;          // Leckhampton: begin on the lane about 150 m below where the hill steepens, not out in the vale
 const st = { s: START, v: 6, power: 220, target: 220, dist: 0, trainer: false, stopped: false, time: 0, work: 0, climb: 0, track: [], sampled: -1 };
 window.ride = st; st.haze = hazeCol; st.built = st0;
 st.goNear = (x, z) => { let b = 0, bd = 1e12; for (let i = 0; i < N; i++) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; b = i; } } st.s = Math.max(0, b * LEN / N - 60); return Math.round(Math.sqrt(bd)); };   // for checking: ride to the road nearest a point
-st.weather = (n, i) => setWeather(n, i); st.dbg = { featAt, P, N, OPEN }; st.st0 = st0; st.settle = uSettle; st.len = LEN;
-const skip = m => { st.s = (((st.s + m) % LEN) + LEN) % LEN; if (st.lapVoid) st.lapVoid(); };   // a lap with a skip in it does not count
+st.weather = (n, i) => setWeather(n, i); st.dbg = { featAt, P, N, OPEN }; st.st0 = st0; st.settle = uSettle; st.len = LEN; st.lapLen = LAPLEN;
+const skip = m => { st.s = rideS(st.s + m); if (st.lapVoid) st.lapVoid(); };   // a lap with a skip in it does not count
 const setTarget = w => { st.target = Math.min(900, Math.max(0, w)); $('pwr').value = st.target; };
 addEventListener('keydown', e => {
   if (e.key === 'ArrowUp') setTarget(st.target + 10);
@@ -2669,12 +3753,19 @@ const bngToLatLon = (E, N) => {
   for (let i = 0; i < 10; i++) { const w = a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2); phi = Math.atan2(z2 + e2 * w * Math.sin(phi), pr); }
   return [phi * 180 / Math.PI, Math.atan2(y2, x2) * 180 / Math.PI];
 };
+// Swiss grid (LV95) easting/northing -> WGS84 latitude/longitude (swisstopo's approximate formulas; good to about a metre)
+const lv95ToLatLon = (E, N) => {
+  const y = (E - 2600000) / 1e6, x = (N - 1200000) / 1e6;
+  const lon = 2.6779094 + 4.728982 * y + 0.791484 * y * x + 0.1306 * y * x * x - 0.0436 * y ** 3;
+  const lat = 16.9023892 + 3.238272 * x - 0.270978 * y * y - 0.002528 * x * x - 0.0447 * y * y * x - 0.014 * x ** 3;
+  return [lat * 100 / 36, lon * 100 / 36];
+};
 const rideFile = () => {
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z'), pts = st.track, t0 = pts[0][0];
   const body = pts.map(([t, x, y, z, d, v, w]) => {
     let pos = '';
-    if (real && real.origin) { const [la, lo] = bngToLatLon(real.origin[0] + x, real.origin[1] - z); pos = `<Position><LatitudeDegrees>${la.toFixed(6)}</LatitudeDegrees><LongitudeDegrees>${lo.toFixed(6)}</LongitudeDegrees></Position>`; }
-    return `<Trackpoint><Time>${iso(t)}</Time>${pos}<AltitudeMeters>${y.toFixed(1)}</AltitudeMeters><DistanceMeters>${d.toFixed(1)}</DistanceMeters>`
+    if (real && real.origin) { const [la, lo] = (real.proj === 'lv95' ? lv95ToLatLon : bngToLatLon)(real.origin[0] + x, real.origin[1] - z); pos = `<Position><LatitudeDegrees>${la.toFixed(6)}</LatitudeDegrees><LongitudeDegrees>${lo.toFixed(6)}</LongitudeDegrees></Position>`; }
+    return `<Trackpoint><Time>${iso(t)}</Time>${pos}<AltitudeMeters>${(y + (real && real.alt || 0)).toFixed(1)}</AltitudeMeters><DistanceMeters>${d.toFixed(1)}</DistanceMeters>`
       + `<Extensions><ns3:TPX><ns3:Speed>${v.toFixed(2)}</ns3:Speed><ns3:Watts>${Math.round(w)}</ns3:Watts></ns3:TPX></Extensions></Trackpoint>`;
   }).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -2683,13 +3774,13 @@ const rideFile = () => {
 <Lap StartTime="${iso(t0)}"><TotalTimeSeconds>${Math.round(st.time)}</TotalTimeSeconds><DistanceMeters>${st.dist.toFixed(1)}</DistanceMeters><Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod>
 <Track>
 ${body}
-</Track></Lap><Notes>Golden Hour Ride, ${real ? 'Leckhampton Hill' : 'the valley'}</Notes></Activity></Activities>
+</Track></Lap><Notes>Golden Hour Ride, ${real ? st.place : 'the valley'}</Notes></Activity></Activities>
 </TrainingCenterDatabase>`;
 };
 st.rideFile = rideFile;                                    // for testing
 const rideFileName = () => { const d = new Date(st.track[0][0]), two = n => String(n).padStart(2, '0'); return `golden-hour-ride-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.tcx`; };
 st.rideFile = () => st.track.length < 2 ? null : { name: rideFileName(), text: rideFile() };   // for the phone remote, which can fetch the file
-st.place = real ? 'Leckhampton Hill' : YEARLANE ? 'The Four Seasons' : XMAS ? 'Alps at Christmas' : 'Alps';
+st.place = real ? $('places').querySelector(`[data-p="${COURSE}"]`).textContent : YEARLANE ? 'The Four Seasons' : XMAS ? 'Alps at Christmas' : 'Alps';
 $('tcx').addEventListener('click', () => {
   if (st.track.length < 2) return;
   const a = document.createElement('a');
@@ -3332,6 +4423,7 @@ try { const k = JSON.parse(localStorage.getItem(SND_KEY)); if (k) for (const f o
 const sndBuf = name => snd.bufs[name] ||= fetch(`assets/sound/${name}.mp3`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(b => audio.ac.decodeAudioData(b)).catch(() => null);
 // where each sound lives: [file, how far round the course (0 to 1), which side (+1 right, -1 left), metres off the road, how far it carries, how loud]
 const WORLD = XMAS || SEASON || ALPINE ? { bed: null, at: [] }
+  : real && real.sounds ? real.sounds
   : real ? { bed: ['skylark', 0.15], at: [['church', 0.04, -1, 320, 620, 1]] }
   : { bed: ['birds', 0.5], at: [['stream', 0.18, 1, 12, 130, 0.5], ['cowbells', 0.45, -1, 70, 300, 0.75], ['pines', 0.62, 1, 14, 150, 0.35], ['church', 0.85, -1, 320, 620, 1]] };
 function startWorld() {
@@ -3400,9 +4492,21 @@ st.sleigh = () => audio && xmas ? sleighBy() : 'No sound yet'; st.church = () =>
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
 
 /* ---------- ride ---------- */
-const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0 };      // photo mode: where the still camera stands and looks
-const MASS = 80, LANE = STILL ? 0 : -1.75, clock = new THREE.Clock();
-const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
+const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null, cam: QS.has('cam') ? QS.get('cam').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face, and how far above its ground, 20 m unless given; cam: x,z to stand at instead of on the road)
+const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : RW / 2 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
+const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
+
+// Rider and bike together, for every speed in the game: yours, the pacer's and the lap targets'.
+const WEIGHT_KEY = 'golden-hour-ride-weight', BIKE_KG = 8;     // the rider's weight, kept in this browser; ?weight= sets it for one visit
+let RIDER_KG = (() => {
+  let n = 72; try { const k = localStorage.getItem(WEIGHT_KEY); if (k !== null && isFinite(+k)) n = +k; } catch {}
+  if (QS.get('weight') && isFinite(+QS.get('weight'))) n = +QS.get('weight');
+  return Math.max(35, Math.min(150, Math.round(n)));
+})(), MASS = RIDER_KG + BIKE_KG;
+// The push of the pedals against gravity, rolling resistance (0.004) and air drag (0.32 m² on the hoods). The push is
+// power over speed, counted down to a walking pace, so a steep climb at low power settles at the speed it would outside.
+// Above 54 km/h the rider feathers the brakes, so a descent does not run away.
+const rideForce = (watts, v, slope) => watts / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - (v > 15 ? MASS * 0.5 * (v - 15) : 0);
 
 /* ---------- pacer: a computer rider who holds a steady power on the same road ----------
    The pacer is kept as a gap in metres from you (plus = up the road), so skipping along the course carries them with you.
@@ -3471,20 +4575,18 @@ st.pacerResult = () => {
 const tagAt = new V3();                                   // (their watts sit under the gap, bottom left; the amber jersey is the only marker on the road)
 function stepPacer(dt) {
   if (!pacer.on) return;
-  const pp = at(st.s + pacer.gap, pacer.pose);
+  const pp = at(rideS(st.s + pacer.gap), pacer.pose);
   if (!st.stopped) {
     // a friendly pacer eases to just over half power while you are more than 20 seconds behind
     const want = pacer.wait && pacer.secs > 20 ? pacer.watts * 0.55 : pacer.watts;
     pacer.pw += (want - pacer.pw) * Math.min(1, dt * 1.5);
-    const v = pacer.v, slope = pp.t.y > 0 ? pp.t.y : pp.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-    const force = pacer.pw / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;
-    pacer.v = Math.max(0.5, v + force / MASS * dt);
+    pacer.v = Math.max(0.5, pacer.v + rideForce(pacer.pw, pacer.v, pp.t.y) / MASS * dt);
     pacer.gap += (pacer.v - st.v) * dt;
     pacer.secs = pacer.gap > 0 ? pacer.gap / Math.max(st.v, 1.5) : pacer.gap / Math.max(pacer.v, 1.5);
     pacer.crank += dt * Math.PI * 2 * 85 / 60; pacer.pedal();
   }
-  at(st.s + pacer.gap, pp);
-  pacer.rig.position.copy(pp.p).addScaledVector(pp.r, LANE + 0.9);   // a little nearer the middle of the road than you, so you can ride past
+  at(rideS(st.s + pacer.gap), pp);
+  pacer.rig.position.copy(pp.p).addScaledVector(pp.r, LANE - 0.9 * KEEP);   // a little nearer the middle of the road than you, so you can ride past
   tagAt.copy(pacer.rig.position).add(pp.t); pacer.rig.lookAt(tagAt);
 }
 
@@ -3552,8 +4654,8 @@ function stepGhost(dt) {
   ghost.gap = gd - (st.dist - ghost.d0);
   ghost.secs = ghost.gap > 0 ? ghost.gap / Math.max(st.v, 1.5) : ghost.gap / Math.max(gv, 1.5);
   if (!st.stopped && gv > 0.3) { ghost.crank += dt * Math.PI * 2 * 85 / 60; ghost.pedal(); }
-  const pp = at(st.s + ghost.gap, ghost.pose);
-  ghost.rig.position.copy(pp.p).addScaledVector(pp.r, LANE + (pacer.on ? 1.6 : 0.9));   // the pacer's line, or beside it when both ride
+  const pp = at(rideS(st.s + ghost.gap), ghost.pose);
+  ghost.rig.position.copy(pp.p).addScaledVector(pp.r, LANE - (pacer.on ? 1.6 : 0.9) * KEEP);   // the pacer's line, or beside it when both ride
   tagAt.copy(ghost.rig.position).add(pp.t); ghost.rig.lookAt(tagAt);
 }
 let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
@@ -3564,21 +4666,20 @@ let lean = 0, phase = 0, grade = 0, huT = 0, first = true;
    are riders at a fixed power, whose lap the game works out by riding the course itself with the same sums it uses for
    you; My best is your own best lap. It is deliberately quiet: one line of text at each quarter, gold when you are ahead,
    plain when you are behind, never red, and past a minute behind it stops counting. A lap with a skip in it does not count. */
-const LAP_KEY = 'golden-hour-ride-lap-' + RIDE_ID, LAP_SET = 'golden-hour-ride-laptarget', LSTEP = 25, LN = Math.ceil(LEN / LSTEP);
-const LEVELS = { easy: ['Easy', 130], steady: ['Steady', 170], strong: ['Strong', 240] };   // on the Alps lap: about 11:00, 8:40 and 7:00
+const LAP_KEY = 'golden-hour-ride-lap-' + RIDE_ID, LAP_SET = 'golden-hour-ride-laptarget', LSTEP = 25, LN = Math.ceil(LAPLEN / LSTEP);
+const LEVELS = { easy: ['Easy', 130], steady: ['Steady', 170], strong: ['Strong', 240] };   // on the Alps lap at 72 kg: about 18:00, 14:50 and 11:50
 const lap = { live: true, n: 1, t: 0, p: 0, splits: [0], done: [], target: 'off', said: 0, sayT: 0, tables: {} }, lpose = mkPose();
 let bestLap = (() => { try { const b = JSON.parse(localStorage.getItem(LAP_KEY)); return b && Array.isArray(b.s) && b.s.length === LN + 1 ? b : null; } catch { return null; } })();
 let slopes = null;
 // the time at every 25 m of a lap ridden at steady watts: two laps, keeping the second, so it starts at speed
 const levelTable = watts => {
-  if (!slopes) { slopes = new Float32Array(LN + 1); for (let i = 0; i <= LN; i++) slopes[i] = at((START + i * LSTEP) % LEN, lpose).t.y; }
+  if (!slopes) { slopes = new Float32Array(LN + 1); for (let i = 0; i <= LN; i++) slopes[i] = at(rideS(START + i * LSTEP), lpose).t.y; }
   const T = new Array(LN + 1); let v = 6;
   for (let pass = 0; pass < 2; pass++) {
     let p = 0, t = 0, next = 0;
-    while (p < LEN) {
+    while (p < LAPLEN) {
       while (next < LN && p >= next * LSTEP) T[next++] = t;
-      const y = slopes[Math.min(LN, Math.round(p / LSTEP))], slope = y > 0 ? y : y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-      v = Math.max(0.5, v + (watts / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake) / MASS * 0.1);
+      v = Math.max(0.5, v + rideForce(watts, v, slopes[Math.min(LN, Math.round(p / LSTEP))]) / MASS * 0.1);
       p += v * 0.1; t += 0.1;
     }
     T[LN] = t;
@@ -3587,7 +4688,7 @@ const levelTable = watts => {
 };
 const targetTable = () => lap.target === 'best' ? (bestLap && bestLap.s) : LEVELS[lap.target] ? (lap.tables[lap.target] ||= levelTable(LEVELS[lap.target][1])) : null;
 const targetName = () => lap.target === 'best' ? 'your best' : LEVELS[lap.target][0];
-const timeAt = (T, p) => { const i = Math.min(LN - 1, Math.floor(p / LSTEP)), len = i === LN - 1 ? LEN - i * LSTEP : LSTEP; return T[i] + (T[i + 1] - T[i]) * Math.min(1, (p - i * LSTEP) / len); };
+const timeAt = (T, p) => { const i = Math.min(LN - 1, Math.floor(p / LSTEP)), len = i === LN - 1 ? LAPLEN - i * LSTEP : LSTEP; return T[i] + (T[i + 1] - T[i]) * Math.min(1, (p - i * LSTEP) / len); };
 const secs = x => Math.max(1, Math.round(x)) + ' s';
 const lapSay = (a, b, gold, hold = 6) => { $('lapsay-a').textContent = a; $('lapsay-b').textContent = b; $('lapsay').className = 'on' + (gold ? ' gold' : ''); lap.sayT = hold; };
 const lapNote = () => {
@@ -3604,6 +4705,16 @@ const setLapTarget = k => {
 for (const b of $('laptarget').children) b.addEventListener('click', () => setLapTarget(b.dataset.l));
 try { const k = localStorage.getItem(LAP_SET); if (k && (k !== 'best' || bestLap)) lap.target = LEVELS[k] || k === 'best' ? k : 'off'; } catch {}
 lapNote();
+const setWeight = kg => {
+  RIDER_KG = Math.max(35, Math.min(150, Math.round(kg))); MASS = RIDER_KG + BIKE_KG;
+  try { localStorage.setItem(WEIGHT_KEY, String(RIDER_KG)); } catch {}
+  $('kval').textContent = 'Rider ' + RIDER_KG + ' kg';
+  lap.tables = {}; lapNote();                       // the lap targets' times depend on the weight
+};
+$('kval').textContent = 'Rider ' + RIDER_KG + ' kg';
+$('kless').addEventListener('click', () => setWeight(RIDER_KG - 1));
+$('kmore').addEventListener('click', () => setWeight(RIDER_KG + 1));
+st.setWeight = setWeight;
 const startLap = () => { lap.live = true; lap.t = 0; lap.splits = [0]; lap.said = 0; };
 const finishLap = () => {
   const t = lap.t, T = targetTable(), prev = bestLap;
@@ -3620,17 +4731,17 @@ const finishLap = () => {
 function stepLap(dt) {
   lapPost.step(dt);
   if (SCENERY !== null) return;
-  const p = (((st.s - START) % LEN) + LEN) % LEN;
+  const p = ONEWAY ? rideS(st.s) - START : (((st.s - START) % LEN) + LEN) % LEN;
   if (lap.sayT > 0 && (lap.sayT -= dt) <= 0) $('lapsay').classList.remove('on');
   if (lap.p === null) lap.p = p;                           // just skipped: pick the road up from here, no lap running
   else if (!st.stopped) {
-    const crossed = p < lap.p - LEN / 2;                   // round past the line
+    const crossed = p < lap.p - LAPLEN / 2;                // round past the line (or, one way, over the top and back to the start)
     if (lap.live) {
       lap.t += dt;
       if (crossed) finishLap();
       else {
         const i = Math.floor(p / LSTEP); while (lap.splits.length <= i && lap.splits.length < LN) lap.splits.push(lap.t);
-        const q = Math.floor(p / LEN * 4), T = q > lap.said && q < 4 && targetTable();
+        const q = Math.floor(p / LAPLEN * 4), T = q > lap.said && q < 4 && targetTable();
         if (q > lap.said) lap.said = q;
         if (T) {
           const gap = timeAt(T, p) - lap.t, where = ['', 'A quarter round', 'Halfway', 'Three quarters'][q];
@@ -3645,9 +4756,15 @@ function stepLap(dt) {
   }
   const show = lap.target !== 'off' && lap.live;
   if ($('lapbar').hidden === show) $('lapbar').hidden = !show;
-  if (show) $('lapfill').style.transform = `scaleX(${(p / LEN).toFixed(4)})`;
+  if (show) $('lapfill').style.transform = `scaleX(${(p / LAPLEN).toFixed(4)})`;
 }
 st.lapVoid = () => { lap.live = false; lap.p = null; };
+// Over the top of a one-way course: a word about where you are, and the picture comes up again at the start.
+function atFinish() {
+  const f = $('fade'); f.style.transition = 'none'; f.style.opacity = 1;
+  requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = 'opacity 2.8s'; f.style.opacity = 0; }));
+  if (real.top && lap.target === 'off') lapSay(real.top[0], real.top[1], true, 7);
+}
 st.lapReset = () => { lap.done = []; lap.n = 1; };          // New ride: the count starts again; the lap in progress carries on
 st.lapResult = () => lap.done.length ? `Lap${lap.done.length > 1 ? 's' : ''}: ${lap.done.slice(-8).map(clockTime).join(' · ')}${bestLap ? `. Your best here: ${clockTime(bestLap.t)}` : ''}` : '';
 st.laps = () => ({ done: lap.done.slice(-8).map(t => Math.round(t)), best: bestLap ? Math.round(bestLap.t) : 0 });   // for the phone's summary
@@ -3679,6 +4796,58 @@ const lapPost = (() => {
   step(0);
   return { step, cross: () => { glow = 5; } };
 })();
+
+/* ---------- the map: the course from above, north up. Click the road to ride from there (a lap with a jump in it does not count). ---------- */
+const map = (() => {
+  // the stretch you can ride: a one-way course from its start to its finish, a loop all the way round
+  const i0 = ONEWAY ? Math.floor(START / LEN * N) : 0, i1 = ONEWAY ? Math.min(N - 1, Math.ceil(FINISH / LEN * N)) : N;
+  const idx = []; for (let i = i0; i < i1; i++) idx.push(i % N);
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+  for (const i of idx) { x0 = Math.min(x0, P[i].x); x1 = Math.max(x1, P[i].x); z0 = Math.min(z0, P[i].z); z1 = Math.max(z1, P[i].z); }
+  const W = innerWidth < 700 ? 140 : 200, PAD = 12, TOP = 24;          // the strip along the top is for the distance
+  const H = Math.round(TOP + PAD + Math.max(W * 0.5, Math.min(W * 1.0, (W - 2 * PAD) * (z1 - z0) / (x1 - x0))));
+  const k = Math.min((W - 2 * PAD) / (x1 - x0), (H - TOP - PAD) / (z1 - z0)), ox = (W - (x1 - x0) * k) / 2, oz = TOP + (H - TOP - PAD - (z1 - z0) * k) / 2;
+  const px = x => ox + (x - x0) * k, pz = z => oz + (z - z0) * k;
+  const cv = $('map'), dpr = Math.min(2, devicePixelRatio || 1), g = cv.getContext('2d');
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const road = document.createElement('canvas'); road.width = cv.width; road.height = cv.height;
+  { const r = road.getContext('2d'); r.scale(dpr, dpr); r.lineJoin = r.lineCap = 'round';
+    r.beginPath(); idx.forEach((i, n) => n ? r.lineTo(px(P[i].x), pz(P[i].z)) : r.moveTo(px(P[i].x), pz(P[i].z))); if (!ONEWAY) r.closePath();
+    r.strokeStyle = 'rgba(0,0,0,.45)'; r.lineWidth = 5; r.stroke(); r.strokeStyle = 'rgba(255,255,255,.85)'; r.lineWidth = 2; r.stroke();
+    const a = P[Math.floor(START / LEN * N) % N], b = P[idx[idx.length - 1]];
+    r.fillStyle = '#fff'; r.beginPath(); r.arc(px(a.x), pz(a.z), 3, 0, 7); r.fill();                         // the start
+    if (ONEWAY) { r.fillStyle = '#ffcf8f'; r.beginPath(); r.arc(px(b.x), pz(b.z), 3.5, 0, 7); r.fill(); }   // the top
+  }
+  const lapAt = s => ONEWAY ? s - START : ((s - START) % LEN + LEN) % LEN;    // metres into the lap
+  let hover = -1;
+  const dot = (p, r, fill, ring) => { g.beginPath(); g.arc(px(p.x), pz(p.z), r, 0, 7); g.fillStyle = fill; g.fill(); if (ring) { g.lineWidth = 2; g.strokeStyle = ring; g.stroke(); } };
+  const draw = () => {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(road, 0, 0); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ghost.on) dot(ghost.pose.p, 3.5, 'rgba(255,255,255,.55)');
+    if (pacer.on) dot(pacer.pose.p, 3.5, '#ffb347');
+    if (hover >= 0) dot(P[hover], 4.5, 'rgba(255,207,143,.5)', '#ffcf8f');
+    dot(pose.p, 4.5, '#fff', 'rgba(0,0,0,.55)');
+    const label = hover >= 0 ? `Ride from ${(lapAt(hover * LEN / N) / 1000).toFixed(1)} km` : `${(lapAt(st.s) / 1000).toFixed(1)} of ${(LAPLEN / 1000).toFixed(1)} km`;
+    g.font = '600 10px Helvetica, Arial, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.6)';
+    g.strokeText(label, 8, 7); g.fillStyle = hover >= 0 ? '#ffcf8f' : 'rgba(255,255,255,.85)'; g.fillText(label, 8, 7);
+  };
+  // the riding road nearest a point on the map, or -1 if the pointer is not near the road
+  const pick = e => {
+    const b = cv.getBoundingClientRect(), x = x0 + (e.clientX - b.left - ox) / k, z = z0 + (e.clientY - b.top - oz) / k;
+    let best = -1, bd = (14 / k) ** 2;
+    for (const i of idx) { const d = (P[i].x - x) ** 2 + (P[i].z - z) ** 2; if (d < bd) { bd = d; best = i; } }
+    return best;
+  };
+  cv.addEventListener('pointermove', e => { hover = pick(e); cv.style.cursor = hover >= 0 ? 'pointer' : 'default'; draw(); });
+  cv.addEventListener('pointerleave', () => { hover = -1; draw(); });
+  cv.addEventListener('click', e => {
+    e.stopPropagation(); const i = pick(e); if (i < 0) return;
+    st.s = rideS(Math.min(i * LEN / N, ONEWAY ? FINISH - 1 : LEN)); st.lapVoid();
+    toast(`Riding from ${(lapAt(st.s) / 1000).toFixed(1)} km`); hover = -1; draw();
+  });
+  return { draw };
+})();
+st.map = map;
 
 const SCENE_PLAN = SEASON ? [['golden', 1e9]] : ALPINE ? [['alpine', 260], ['snow', 200], ['alpine', 180], ['mist', 70], ['golden', 110]] : XMAS ? [['snow', 280], ['mist', 100], ['snow', 180], ['golden', 95]] : [['golden', 200], ['mist', 110], ['rain', 130], ['overcast', 70], ['golden', 90]];
 // the first time someone opens the ride in this browser, Devices opens by itself as the "get ready" step
@@ -3724,20 +4893,17 @@ const ALP_PLAN = [[0, 'alpsun'], [1.2, 'overcast'], [1.4, 'rain'], [1.75, 'overc
 const alpLap0 = +(new URLSearchParams(location.search).get('lap') || 0);
 let alpI = -1;
 if (ALPINE && SCENERY !== null) st.s = (alpLap0 % 1) * LEN;
-if (QS.has('at')) st.s = +QS.get('at') * LEN;                // photo mode: where on the lap to stand
+if (QS.has('at')) st.s = rideS(+QS.get('at') * LEN);                // photo mode: where on the lap to stand
 if (SCENERY !== null) { setClean(true); st.target = st.power = 90; if (SCENERY === 'nobars') rig.visible = false; }
 
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   uTime.value += dt; if (snowStep) snowStep(uTime.value); if (santaStep) santaStep(uTime.value); if (starStep) starStep(uTime.value);
 
-  // power -> speed: gravity, rolling resistance and air drag
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
-  // Descents count half, and above 54 km/h the rider feathers the brakes, so speed does not run away downhill.
-  const v = st.v, slope = pose.t.y > 0 ? pose.t.y : pose.t.y * 0.5, brake = v > 15 ? MASS * 0.5 * (v - 15) : 0;
-  const force = st.power / Math.max(v, 2) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - brake;
-  st.v = Math.max(0.5, v + force / MASS * dt);
+  const v = st.v;
+  st.v = Math.max(0.5, v + rideForce(st.power, v, pose.t.y) / MASS * dt);
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
@@ -3754,7 +4920,7 @@ function tick() {
       st.sampled = st.time; st.track.push([Date.now(), pose.p.x, pose.p.y, pose.p.z, st.dist, st.v, st.power]);
     }
   }
-  st.s = (st.s + st.v * dt) % LEN;
+  { const was = st.s; st.s = rideS(st.s + st.v * dt); if (ONEWAY && st.s < was - LAPLEN / 2) atFinish(); }
   if (stepSeason) stepSeason();
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 
@@ -3767,9 +4933,13 @@ function tick() {
   phase += dt * Math.PI * 2 * (st.power > 5 ? 60 + Math.min(40, st.power / 8) : 0) / 60;
   const sway = Math.sin(phase);
   camera.position.copy(pose.p).addScaledVector(pose.r, LANE + sway * 0.004 * effort);
+  if (pinesNear) pinesNear(camera.position);
+  if (PH.cam) camera.position.set(PH.cam[0], meshH(PH.cam[0], PH.cam[1]), PH.cam[1]);
   camera.position.y += PH.h;
   look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += PH.look;
+  if (PH.at) look.set(PH.at[0], meshH(PH.at[0], PH.at[1]) + (PH.at[2] ?? 20), PH.at[1]);
   camera.lookAt(look);
+  if (PH.yaw) camera.rotateOnWorldAxis(up0, PH.yaw);
   camera.rotateZ(-lean);
   const fov = PH.fov || 62 + Math.min(st.v, 20) * 0.75;
   if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
@@ -3809,7 +4979,7 @@ function tick() {
   huT -= dt;
   if (huT <= 0) {
     huT = 0.25;
-    drawHeadUnit(st.v * 3.6, st.power);
+    drawHeadUnit(st.v * 3.6, st.power); map.draw();
     // down here is the ride so far: average watts and time ridden. Right now (speed, watts) is on the bike computer.
     $('h-pw').textContent = (st.time > 3 ? st.work / st.time : st.power).toFixed(0);
     $('h-sp').textContent = clockTime(st.time);
