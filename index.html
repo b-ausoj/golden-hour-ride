@@ -2387,10 +2387,359 @@ if (real && real.osm.buildings.length) {
   for (const m of [walls, pitched, flat]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
-  // A pass's iconic buildings (the course names them; no others are drawn), from their mapped footprints and heights: hotels and houses of plaster on a stone plinth, with a row of
-  // shuttered windows to each storey counted down from the eaves; barns and huts of larch boards; all under roofs of grey stone slabs.
+  // The Furka's historic hotels, each modelled from photographs of it on its mapped footprint: every wall painted whole, with its own windows,
+  // shutters, stonework and lettering, under its own roof (mansard, hipped or gabled) with dormers, chimneys and balconies. The frame is the
+  // footprint's: u along its long side, v across it, y up from the ground at its middle.
+  const LANDMARKS = {}, DS = THREE.DoubleSide;
+  let landmarks = 0;
   if (PEAKS && real.osm.houses) {
-    const HS = real.osm.houses, STOREY = 3.0, BAY = 3.4;
+    const R = (a, b) => a + rnd() * (b - a), PPM = 40;
+    const tone = (hex, k, a = 1) => { const n = parseInt(hex.slice(1), 16), f = v => Math.min(255, Math.max(0, v * k | 0)); return `rgba(${f(n >> 16)},${f(n >> 8 & 255)},${f(n & 255)},${a})`; };
+    const rect = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    const spaced = (L, step) => { const n = Math.max(1, Math.round(L / step)); return Array.from({ length: n }, (_, i) => (i + 0.5) * L / n); };
+    // painting, in metres: x along the wall from its left end as seen from outside, y down from the top of the canvas (f.Y turns a height into y)
+    const plaster = (g, x, y, w, h, base, peel = 0) => {
+      rect(g, base, x, y, w, h);
+      for (let i = 0; i < w * h * 0.5; i++) { g.fillStyle = tone(base, R(0.92, 1.05), R(0.15, 0.45)); g.beginPath(); g.ellipse(x + rnd() * w, y + rnd() * h, R(0.3, 1.5), R(0.2, 0.8), 0, 0, 7); g.fill(); }
+      for (let i = 0; i < w * h * peel; i++) {         // where the top coat has flaked off, showing the older one beneath
+        const cx = x + rnd() * w, cy = y + rnd() * h, r = R(0.25, 1.1); g.beginPath();
+        for (let a = 0; a < 6.28; a += 0.5) { const q = r * R(0.55, 1.2); g.lineTo(cx + Math.cos(a) * q * 1.4, cy + Math.sin(a) * q); }
+        g.closePath(); g.fillStyle = tone(base, R(0.86, 0.93)); g.fill(); g.strokeStyle = tone(base, 0.75, 0.6); g.lineWidth = 0.025; g.stroke();
+      }
+      for (let i = 0; i < w * h * 14; i++) rect(g, tone(base, R(0.8, 1.08), 0.5), x + rnd() * w, y + rnd() * h, R(0.02, 0.06), R(0.02, 0.05));
+    };
+    const rubble = (g, x, y, w, h, stones, mortar) => {   // random courses of split granite in a pale mortar
+      rect(g, mortar, x, y, w, h);
+      for (let yy = y - 0.1; yy < y + h; ) {
+        const rh = R(0.18, 0.4);
+        for (let xx = x - rnd() * 0.5; xx < x + w; ) {
+          const sw = R(0.24, 0.8), c = stones[rnd() * stones.length | 0], k = R(0.8, 1.14), sy = yy + 0.03 + R(-0.03, 0.03), sh = rh - R(0.04, 0.1);
+          g.fillStyle = tone(c, k); g.beginPath(); g.roundRect(xx + 0.03, sy, sw - R(0.04, 0.08), sh, R(0.03, 0.1)); g.fill();
+          rect(g, tone(c, k * 1.14, 0.5), xx + 0.07, sy + 0.02, sw - 0.16, 0.035); rect(g, 'rgba(25,20,15,0.3)', xx + 0.06, sy + sh - 0.03, sw - 0.12, 0.03);
+          for (let i = 0; i < 6; i++) rect(g, tone(c, R(0.7, 1.25), 0.5), xx + rnd() * sw, sy + rnd() * sh, 0.04, 0.03);
+          xx += sw;
+        }
+        yy += rh;
+      }
+    };
+    const ashlar = (g, x, y, w, h, base, bw, bh) => {
+      rect(g, tone(base, 0.68), x, y, w, h);
+      for (let r = 0, yy = y; yy < y + h; r++, yy += bh) for (let xx = x - (r % 2) * bw / 2; xx < x + w; xx += bw) rect(g, tone(base, R(0.9, 1.07)), xx + 0.018, yy + 0.018, bw - 0.036, bh - 0.036);
+      for (let i = 0; i < w * h * 20; i++) rect(g, tone(base, R(0.7, 1.2), 0.6), x + rnd() * w, y + rnd() * h, 0.03, 0.03);
+    };
+    const eaves = (g, f, h = 1.4, a = 0.38) => { const s = g.createLinearGradient(0, f.Y(f.top), 0, f.Y(f.top) + h); s.addColorStop(0, `rgba(20,15,10,${a})`); s.addColorStop(1, 'rgba(20,15,10,0)'); g.fillStyle = s; g.fillRect(0, f.Y(f.top), f.L, h); };
+    const shutter = (g, x, y, w, h, o) => {
+      rect(g, o.sc, x, y, w, h);
+      if (o.shutters === 'louver') { for (let t = y + 0.09; t < y + h - 0.07; t += 0.06) { rect(g, 'rgba(0,0,0,0.32)', x + 0.05, t, w - 0.1, 0.022); rect(g, 'rgba(255,255,255,0.1)', x + 0.05, t + 0.022, w - 0.1, 0.01); } }
+      else if (o.shutters === 'stripe') { for (let i = 0; i < 3; i++) rect(g, '#f1ebe0', x + w * (0.14 + i * 0.27), y + 0.06, w * 0.13, h - 0.12); }
+      else for (let t = x + 0.12; t < x + w; t += 0.12) rect(g, 'rgba(0,0,0,0.3)', t, y, 0.015, h);
+      g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 0.03; g.strokeRect(x + 0.015, y + 0.015, w - 0.03, h - 0.03);
+    };
+    // a window whose head is at y: o.frame, o.surround (painted or stone, o.sw wide), o.arch, o.shutters ('louver', 'stripe', 'board') of colour o.sc,
+    // o.closed, o.curtain, o.box (geraniums), o.sill
+    const win = (g, cx, y, w, h, o = {}) => {
+      const x = cx - w / 2, frame = o.frame || '#eeebe3';
+      const path = (px, py, pw, ph) => { g.beginPath(); if (o.arch) { const r = pw / 2; g.moveTo(px, py + ph); g.lineTo(px, py + r); g.arc(px + r, py + r, r, Math.PI, 0); g.lineTo(px + pw, py + ph); g.closePath(); } else g.rect(px, py, pw, ph); };
+      const st = g.createLinearGradient(0, y + h, 0, y + h + 1.5); st.addColorStop(0, 'rgba(60,50,40,0.2)'); st.addColorStop(1, 'rgba(60,50,40,0)'); g.fillStyle = st; g.fillRect(x + 0.05, y + h, w - 0.1, 1.5);
+      if (o.sw) { g.fillStyle = o.surround; path(x - o.sw, y - o.sw, w + 2 * o.sw, h + 2 * o.sw); g.fill(); }
+      if (o.closed && o.shutters) { shutter(g, x, y, w / 2, h, o); shutter(g, x + w / 2, y, w / 2, h, o); }
+      else {
+        g.fillStyle = frame; path(x, y, w, h); g.fill();
+        g.save(); path(x + 0.07, y + 0.07, w - 0.14, h - 0.12); g.clip();
+        const gl = g.createLinearGradient(0, y, 0, y + h); gl.addColorStop(0, o.sky || '#66727d'); gl.addColorStop(0.3, '#2a3139'); gl.addColorStop(1, '#161a20'); g.fillStyle = gl; g.fillRect(x, y, w, h);
+        if (o.curtain) { rect(g, 'rgba(232,228,218,0.88)', x, y, w * 0.24, h); rect(g, 'rgba(232,228,218,0.88)', x + w * 0.76, y, w * 0.24, h); }
+        rect(g, 'rgba(0,0,0,0.3)', x, y, w, 0.1);
+        g.restore();
+        g.fillStyle = frame; g.fillRect(cx - 0.035, y, 0.07, h); for (const t of o.bars || [0.34, 0.67]) g.fillRect(x, y + h * t, w, 0.045);
+        if (o.shutters) { shutter(g, x - w / 2 - 0.03, y - 0.03, w / 2, h + 0.06, o); shutter(g, x + w + 0.03, y - 0.03, w / 2, h + 0.06, o); }
+      }
+      rect(g, o.sill || '#d5cfc2', x - 0.1, y + h, w + 0.2, 0.08); rect(g, 'rgba(0,0,0,0.3)', x - 0.1, y + h + 0.08, w + 0.2, 0.04);
+      if (o.box) { rect(g, '#5d3b26', x, y + h - 0.24, w, 0.24); for (let i = 0; i < 45; i++) { g.fillStyle = rnd() < 0.55 ? '#c41f2c' : '#2f5d27'; g.beginPath(); g.arc(x + rnd() * w, y + h - 0.2 - rnd() * 0.25, 0.055, 0, 7); g.fill(); } }
+    };
+    const text = (g, s, cx, base, size, fill, o = {}) => {
+      const k = g.getTransform().a; g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+      g.font = `${o.weight || 'bold'} ${size * k}px ${o.font || 'Georgia, "Times New Roman", serif'}`; g.textAlign = 'center'; g.letterSpacing = `${(o.spacing || 0) * k}px`;
+      if (o.shadow) { g.fillStyle = o.shadow; g.fillText(s, (cx + 0.05) * k, (base + 0.06) * k); }
+      if (o.stroke) { g.strokeStyle = o.stroke; g.lineWidth = o.sw * k; g.strokeText(s, cx * k, base * k); }
+      g.fillStyle = fill; g.fillText(s, cx * k, base * k); g.restore();
+    };
+    const faceTex = (L, H, paint) => {
+      const k = Math.min(PPM, 4096 / L, 4096 / H), [c, g] = canvas2d(Math.ceil(L * k), Math.ceil(H * k));
+      g.setTransform(k, 0, 0, k, 0, 0); paint(g);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t;
+    };
+    const faceMat = t => new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.035, roughness: 0.9, side: DS });
+    const tiled = (metres, paint, o = {}) => {             // a texture repeated by the metre, metres across
+      const [c, g] = canvas2d(512, 512); g.scale(512 / metres, 512 / metres); paint(g, metres);
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / metres, 1 / metres); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+      return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: o.bump ?? 0.02, roughness: o.rough ?? 0.8, metalness: o.metal ?? 0, side: DS });
+    };
+    const seams = (base, every, a) => (g, m) => {            // sheet metal laid in strips up the roof, with a standing seam between
+      rect(g, base, 0, 0, m, m);
+      for (let x = 0; x < m; x += every) { rect(g, tone(base, R(0.94, 1.06)), x, 0, every, m); for (let y = R(0, 1); y < m; y += R(0.8, 1.6)) rect(g, tone(base, 0.8, 0.5), x, y, every, 0.012); rect(g, tone(base, 0.6), x, 0, 0.022, m); rect(g, tone(base, 1.25), x + 0.022, 0, 0.014, m); }
+      for (let i = 0; i < 70; i++) { g.fillStyle = tone(base, R(0.8, 1.15), R(0.08, 0.2)); g.fillRect(rnd() * m, rnd() * m, R(0.02, 0.1), R(0.3, 1.5)); }
+    };
+    const zinc = tiled(2, seams('#a9aeb1', 0.5), { rough: 0.45, metal: 0.45 }), darkTin = tiled(2, seams('#43494b', 0.42), { rough: 0.55, metal: 0.3 });
+    const slate = tiled(2, (g, m) => {
+      rect(g, '#2b2f34', 0, 0, m, m);
+      for (let r = 0, y = 0; y < m; r++, y += 0.2) for (let x = -(r % 2) * 0.15; x < m; x += 0.3) { g.fillStyle = tone('#4a5058', R(0.78, 1.14)); g.beginPath(); g.roundRect(x + 0.012, y + 0.012, 0.276, 0.19, [0, 0, 0.05, 0.05]); g.fill(); }
+    }, { rough: 0.7, bump: 0.03 });
+    const gravel = tiled(2, (g, m) => { rect(g, '#5e5b56', 0, 0, m, m); for (let i = 0; i < 3000; i++) rect(g, tone('#77736b', R(0.6, 1.3)), rnd() * m, rnd() * m, 0.03, 0.03); });
+    const iron = (() => {                                     // a wrought-iron railing, a metre to the tile: rails, bars and scrolls
+      const [c, g] = canvas2d(256, 256); g.scale(256, 256); g.strokeStyle = g.fillStyle = '#16181a'; g.lineWidth = 0.022;
+      g.fillRect(0, 0, 1, 0.05); g.fillRect(0, 0.93, 1, 0.04); g.fillRect(0, 0.2, 1, 0.02);
+      for (let x = 0.0625; x < 1; x += 0.125) g.fillRect(x - 0.008, 0.2, 0.016, 0.75);
+      for (let x = 0; x < 1; x += 0.25) { g.beginPath(); g.arc(x + 0.125, 0.11, 0.06, 0, 7); g.stroke(); g.beginPath(); g.arc(x + 0.125, 0.55, 0.1, 0, 7); g.stroke(); }
+      const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = MAX_ANISO;
+      return new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, transparent: false, roughness: 0.5, metalness: 0.4, side: DS });
+    })();
+    const plain = new Map(), mat = (hex, rough = 0.9) => plain.get(hex + rough) || plain.set(hex + rough, new THREE.MeshStandardMaterial({ color: hex, roughness: rough, side: DS })).get(hex + rough);
+    const V = (u, y, v) => new V3(u, y, v);
+
+    // a flat convex polygon; its texture laid by the metre from its first edge unless uvs are given
+    const poly = (pts, uvs) => {
+      const e1 = pts[1].clone().sub(pts[0]), n = new V3().crossVectors(e1, pts[2].clone().sub(pts[0])).normalize(); e1.normalize();
+      const e2 = new V3().crossVectors(n, e1), pos = [], nor = [], uv = [];
+      for (let i = 1; i < pts.length - 1; i++) for (const j of [0, i, i + 1]) {
+        const p = pts[j], d = p.clone().sub(pts[0]); pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(...(uvs ? uvs[j] : [d.dot(e1), d.dot(e2)]));
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      return g;
+    };
+    let parts, B;
+    const add = (m, g) => { g = g.index ? g.toNonIndexed() : g; (parts.get(m) || parts.set(m, []).get(m)).push(g); };
+    const box = (m, u0, u1, v0, v1, y0, y1) => add(m, new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).translate((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2));
+    // a wall from a to b ([u, v], its left and right ends as seen from outside), from the foundations up to top, with a gable's peak if asked
+    const wall = (a, b, top, paint, peak = 0) => {
+      const du = b[0] - a[0], dv = b[1] - a[1], L = Math.hypot(du, dv), bot = B.bot, H = top + peak - bot;
+      const t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => top + peak - y, n: [-dv / L, du / L] }));
+      const P = (s, y) => V(a[0] + du * s / L, y, a[1] + dv * s / L), prof = peak ? [[0, bot], [L, bot], [L, top], [L / 2, top + peak], [0, top]] : [[0, bot], [L, bot], [L, top], [0, top]];
+      add(faceMat(t), poly(prof.map(([s, y]) => P(s, y)), prof.map(([s, y]) => [s / L, (y - bot) / H])));
+    };
+    const box4 = (u0, u1, v0, v1, top, paint, skip = [], peaks = {}) => {
+      const F = { '-v': [[u1, v0], [u0, v0]], '-u': [[u0, v0], [u0, v1]], '+v': [[u0, v1], [u1, v1]], '+u': [[u1, v1], [u1, v0]] };
+      for (const k in F) if (!skip.includes(k)) wall(F[k][0], F[k][1], top, (g, f) => paint(g, { ...f, side: k }), peaks[k] || 0);
+    };
+    // a curved wall along pts (left to right as seen from outside), painted as one
+    const strip = (pts, top, paint) => {
+      const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const L = cum[cum.length - 1], bot = B.bot, H = top - bot, t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => top - y }));
+      const sn = pts.slice(1).map((p, i) => { const du = p[0] - pts[i][0], dv = p[1] - pts[i][1], l = Math.hypot(du, dv); return [-dv / l, du / l]; });
+      const vn = pts.map((_, i) => { const a = sn[Math.max(0, i - 1)], b = sn[Math.min(sn.length - 1, i)], l = Math.hypot(a[0] + b[0], a[1] + b[1]); return [(a[0] + b[0]) / l, (a[1] + b[1]) / l]; });
+      const pos = [], nor = [], uv = [];
+      for (let i = 0; i < pts.length - 1; i++) for (const [j, y] of [[i, bot], [i + 1, bot], [i + 1, top], [i, bot], [i + 1, top], [i, top]]) {
+        pos.push(pts[j][0], y, pts[j][1]); nor.push(vn[j][0], 0, vn[j][1]); uv.push(cum[j] / L, (y - bot) / H);
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      add(faceMat(t), g);
+    };
+    const quads = (m, faces) => faces.forEach(f => add(m, poly(f)));
+    // a hipped roof whose slopes pass through the walls' tops at y, rising by rise over the narrower half; o its overhang; trim the fascia and soffit
+    const hip = (m, u0, u1, v0, v1, y, rise, o = 0, trim) => {
+      const k = rise / (Math.min(u1 - u0, v1 - v0) / 2), U0 = u0 - o, U1 = u1 + o, W0 = v0 - o, W1 = v1 + o, ye = y - o * k, yr = y + rise;
+      const hs = Math.min(U1 - U0, W1 - W0) / 2, c00 = V(U0, ye, W0), c10 = V(U1, ye, W0), c11 = V(U1, ye, W1), c01 = V(U0, ye, W1);
+      if (U1 - U0 >= W1 - W0) { const r1 = V(U0 + hs, yr, (W0 + W1) / 2), r2 = V(U1 - hs, yr, (W0 + W1) / 2); quads(m, [[c00, c10, r2, r1], [c11, c01, r1, r2], [c01, c00, r1], [c10, c11, r2]]); }
+      else { const r1 = V((U0 + U1) / 2, yr, W0 + hs), r2 = V((U0 + U1) / 2, yr, W1 - hs); quads(m, [[c01, c00, r1, r2], [c10, c11, r2, r1], [c00, c10, r1], [c11, c01, r2]]); }
+      if (trim) eaveTrim(trim, U0, U1, W0, W1, ye, u0, u1, v0, v1);
+    };
+    const eaveTrim = (m, U0, U1, W0, W1, ye, u0, u1, v0, v1, h = 0.28) => {
+      const c = [[U0, W0], [U1, W0], [U1, W1], [U0, W1]], w = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+      for (let i = 0; i < 4; i++) { const [a, b] = [c[i], c[(i + 1) % 4]], [p, q] = [w[i], w[(i + 1) % 4]];
+        quads(m, [[V(a[0], ye - h, a[1]), V(b[0], ye - h, b[1]), V(b[0], ye + 0.02, b[1]), V(a[0], ye + 0.02, a[1])], [V(a[0], ye - h, a[1]), V(b[0], ye - h, b[1]), V(q[0], ye - h, q[1]), V(p[0], ye - h, p[1])]]); }
+    };
+    const mansard = (m, u0, u1, v0, v1, y, h1, inset, h2) => {
+      const o = [V(u0, y, v0), V(u1, y, v0), V(u1, y, v1), V(u0, y, v1)], i = [V(u0 + inset, y + h1, v0 + inset), V(u1 - inset, y + h1, v0 + inset), V(u1 - inset, y + h1, v1 - inset), V(u0 + inset, y + h1, v1 - inset)];
+      for (let j = 0; j < 4; j++) add(m, poly([o[j], o[(j + 1) % 4], i[(j + 1) % 4], i[j]]));
+      hip(m, u0 + inset, u1 - inset, v0 + inset, v1 - inset, y + h1, h2);
+    };
+    // a gabled roof with its ridge along u; o the overhang at the eaves, g0 and g1 at the gable ends; barge the boards along its edges
+    const gable = (m, u0, u1, v0, v1, y, rise, o, g0, g1, barge) => {
+      const k = rise / ((v1 - v0) / 2), ye = y - o * k, yr = y + rise, U0 = u0 - g0, U1 = u1 + g1, vm = (v0 + v1) / 2;
+      quads(m, [[V(U0, ye, v0 - o), V(U1, ye, v0 - o), V(U1, yr, vm), V(U0, yr, vm)], [V(U1, ye, v1 + o), V(U0, ye, v1 + o), V(U0, yr, vm), V(U1, yr, vm)]]);
+      if (barge) for (const U of g0 ? [U0] : []) for (const s of [v0 - o, v1 + o]) quads(barge, [[V(U, ye - 0.3, s), V(U, yr - 0.3, vm), V(U, yr + 0.03, vm), V(U, ye + 0.03, s)]]);
+      if (barge) quads(barge, [[V(U0, ye - 0.25, v0 - o), V(U1, ye - 0.25, v0 - o), V(U1, ye + 0.02, v0 - o), V(U0, ye + 0.02, v0 - o)], [V(U0, ye - 0.25, v1 + o), V(U1, ye - 0.25, v1 + o), V(U1, ye + 0.02, v1 + o), V(U0, ye + 0.02, v1 + o)]]);
+    };
+    // a dormer at (u, v) facing (nu, nv), its sill at y: a painted front, cheeks, and a small gabled roof running back into the main one
+    const dormer = (front, cheek, roof, u, v, nu, nv, y, w, h, depth = 1.6, pk = 0.45) => {
+      const M = new THREE.Matrix4().makeRotationY(Math.atan2(nu, nv)).setPosition(u, y, v), hw = w / 2, o = 0.14, e = h - o * pk / hw;
+      for (const [m, g] of [
+        [front, poly([V(-hw, 0, 0), V(hw, 0, 0), V(hw, h, 0), V(-hw, h, 0)], [[0, 0], [1, 0], [1, 1], [0, 1]])],
+        [cheek, poly([V(hw, 0, 0), V(hw, 0, -depth), V(hw, h, -depth), V(hw, h, 0)])], [cheek, poly([V(-hw, 0, -depth), V(-hw, 0, 0), V(-hw, h, 0), V(-hw, h, -depth)])],
+        [cheek, poly([V(-hw, h, 0), V(hw, h, 0), V(0, h + pk, 0)])],
+        [roof, poly([V(-hw - o, e, o), V(-hw - o, e, -depth), V(0, h + pk, -depth), V(0, h + pk, o)])], [roof, poly([V(hw + o, e, -depth), V(hw + o, e, o), V(0, h + pk, o), V(0, h + pk, -depth)])],
+      ]) add(m, g.applyMatrix4(M));
+    };
+    const chimney = (m, u, v, w, d, y0, y1) => { box(m, u - w / 2, u + w / 2, v - d / 2, v + d / 2, y0, y1); box(mat('#3c3a37'), u - w / 2 - 0.08, u + w / 2 + 0.08, v - d / 2 - 0.08, v + d / 2 + 0.08, y1, y1 + 0.12); };
+    // a balcony off the wall at (u, v), facing (nu, nv), its floor at y
+    const balcony = (slab, u, v, nu, nv, y, w, d, rail = 1.0) => {
+      const M = new THREE.Matrix4().makeRotationY(Math.atan2(nu, nv)).setPosition(u, y, v), hw = w / 2;
+      add(slab, new THREE.BoxGeometry(w, 0.14, d).translate(0, -0.07, d / 2).applyMatrix4(M));
+      for (const f of [[V(-hw, 0, d), V(hw, 0, d), V(hw, rail, d), V(-hw, rail, d)], [V(hw, 0, d), V(hw, 0, 0), V(hw, rail, 0), V(hw, rail, d)], [V(-hw, 0, 0), V(-hw, 0, d), V(-hw, rail, d), V(-hw, rail, 0)]])
+        add(iron, poly(f.map(p => p.applyMatrix4(M)), [[0, 0], [f[0].distanceTo(f[1]), 0], [f[0].distanceTo(f[1]), 1], [0, 1]]));
+    };
+    const dormerFront = (w, h, paint) => faceMat(faceTex(w, h, g => paint(g, { L: w, H: h, Y: y => h - y })));
+
+    LANDMARKS['Belvedere'] = () => {      // 1882: split granite with green shutters in oxblood surrounds, a zinc mansard, and the round red restaurant on the hairpin
+      const STONE = ['#857f76', '#958e82', '#6f6b65', '#8a7f70', '#a39a8b', '#615d58', '#8e8475', '#7a7064', '#9c9a94', '#74695c'], MORTAR = '#a49d90';
+      const TOP = 12.8, W = 5.0, U0 = -24.6, U1 = 15.4, rows = [0.9, 4.1, 7.3, 10.7], cols = spaced(U1 - U0, 2.9);
+      const ws = { frame: '#efece4', surround: '#74291f', sw: 0.09, sill: '#cfc8b8', shutters: 'louver', sc: '#2e5a35' };
+      box4(U0, U1, -W, W, TOP, (g, f) => {
+        rubble(g, 0, 0, f.L, f.H, STONE, MORTAR); eaves(g, f);
+        const end = f.side[1] === 'u';
+        for (const r of rows) for (const c of end ? [-3.2, 0, 3.2].map(c => f.L / 2 + c) : cols) {
+          const shut = rnd() < 0.12; win(g, c, f.Y(r + 1.55), 1.05, 1.55, { ...ws, closed: shut, shutters: shut ? 'board' : 'louver', sc: shut ? '#6b5139' : ws.sc, curtain: rnd() < 0.4 });
+        }
+        if (f.side === '+u') text(g, 'HOTEL', f.L / 2, f.Y(9.12), 1.42, '#b4291f', { spacing: 0.34, shadow: 'rgba(30,15,5,0.5)' });
+      });
+      const wood = mat('#553d2e', 0.8), E = 0.3;
+      box(wood, U0 - E, U1 + E, -W - E, W + E, TOP - 0.42, TOP);                     // the carved wooden cornice under the eaves
+      mansard(zinc, U0 - E, U1 + E, -W - E, W + E, TOP, 3.1, 0.85, 0.75);
+      const df = dormerFront(1.15, 1.75, (g, f) => { rect(g, '#9da2a4', 0, 0, f.L, f.H); win(g, f.L / 2, 0.22, 0.82, 1.3, { frame: '#e6e2d8', closed: rnd() < 0.5, shutters: 'board', sc: '#7a5b3e' }); });
+      const dCheek = zinc;
+      for (const c of [-3.2, 0, 3.2]) { dormer(df, dCheek, zinc, U1 + E - 0.2, c, 1, 0, TOP + 0.9, 1.15, 1.75); dormer(df, dCheek, zinc, U0 - E + 0.2, c, -1, 0, TOP + 0.9, 1.15, 1.75); }
+      for (const c of cols) for (const s of [1, -1]) dormer(df, dCheek, zinc, U0 + c, s * (W + E - 0.2), 0, s, TOP + 0.9, 1.15, 1.75);
+      dormer(df, dCheek, zinc, U1 - 0.9, 0, 1, 0, TOP + 3.0, 0.9, 1.2, 1.2, 0.35);    // the little one up on the front of the roof
+      const stone = mat('#8a857c');
+      for (const u of [-19, -8, 3]) chimney(stone, u, 1.2, 0.8, 0.9, TOP + 2.5, TOP + 4.9);
+      // balconies down the side the ground falls away to, near the front
+      const down = B.g(0, 9) < B.g(0, -9) ? 1 : -1;
+      for (const c of cols.slice(-4, -1)) for (const r of [7.3, 10.7]) balcony(mat('#6d6862'), U0 + c, down * W, 0, down, r - 0.06, 1.7, 0.75);
+      // the restaurant: half a drum round the end of the hairpin, two storeys of red boards over a grey ground floor, with its sign
+      const r = 5.4, cu = 19.2, s0 = 13.5, AT = 7.2, pts = [[s0, r]];
+      for (let i = 0; i <= 28; i++) { const a = Math.PI * i / 28; pts.push([cu + r * Math.sin(a), r * Math.cos(a)]); }
+      pts.push([s0, -r]);
+      strip(pts, AT, (g, f) => {
+        rubble(g, 0, f.Y(0.3), f.L, f.H, STONE, MORTAR);
+        rect(g, '#b3b0a8', 0, f.Y(3.2), f.L, 2.9); for (let x = 0; x < f.L; x += 0.16) rect(g, 'rgba(0,0,0,0.12)', x, f.Y(3.2), 0.012, 2.9);
+        const door = f.L / 2;
+        for (let x = 1.1; x < f.L - 0.8; x += 1.85) if (Math.abs(x - door) > 1.2) win(g, x, f.Y(2.7), 1.45, 2.0, { frame: '#e8e5de', bars: [] });
+        rect(g, '#e9e6df', door - 0.55, f.Y(2.45), 1.1, 2.45); rect(g, 'rgba(0,0,0,0.25)', door - 0.5, f.Y(2.4), 0.03, 2.4); rect(g, '#2d3238', door - 0.35, f.Y(2.2), 0.7, 0.9);
+        rect(g, '#4c4c4a', 0, f.Y(3.35), f.L, 0.15);
+        rect(g, '#8c2a22', 0, f.Y(AT), f.L, AT - 3.35);
+        for (let x = 0; x < f.L; x += 0.13) rect(g, `rgba(0,0,0,${R(0.12, 0.24)})`, x, f.Y(AT), 0.014, AT - 3.35);
+        for (let x = 0.4; x < f.L - 1.5; x += 1.75) win(g, x + 0.75, f.Y(5.9), 1.42, 1.62, { frame: '#e9e6df', sw: 0.08, surround: '#e9e6df', bars: [], curtain: rnd() < 0.5, sill: '#e9e6df' });
+        rect(g, '#6e1f19', 0, f.Y(AT), f.L, 0.12);
+        rect(g, '#1d5428', door - 3.9, f.Y(7.06), 7.8, 1.0); g.strokeStyle = '#e1bf3c'; g.lineWidth = 0.05; g.strokeRect(door - 3.84, f.Y(7.0), 7.68, 0.88);
+        text(g, 'GLETSCHER - RESTAURANT', door, f.Y(6.6), 0.4, '#e6c43e'); text(g, 'BELVEDERE', door, f.Y(6.2), 0.36, '#e6c43e', { spacing: 0.04 });
+      });
+      const sh = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, -v)));
+      add(gravel, new THREE.ShapeGeometry(sh, 6).rotateX(-Math.PI / 2).translate(0, AT, 0));
+      box(mat('#6b6d6f', 0.5), cu + r - 0.1, cu + r + 0.75, -1.3, 1.3, 3.22, 3.32);     // the awning over the door
+    };
+
+    LANDMARKS['Belvedere'].door = [25.5, 0];
+
+    LANDMARKS['Hôtel Glacier du Rhône'] = () => {     // the Seilers' grand hotel at Gletsch: cream plaster and red shutters, slate roofs, and a granite tower with its name
+      const CREAM = '#e5d29d', TOP = 14.6, TT = 19.3, UP = [4.9, 8.35, 11.8];
+      const ws = { frame: '#f1eee6', shutters: 'louver', sc: '#a3241c', sill: '#d8d0bd' };
+      const facade = up => (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, CREAM); ashlar(g, 0, f.Y(0.75), f.L, f.H, '#8e8a82', 0.9, 0.38); eaves(g, f, 1.0, 0.3);
+        if (f.L < 3) return;
+        for (const c of spaced(f.L, 3.45)) {
+          win(g, c, f.Y(3.3), 1.2, 2.3, { ...ws, arch: true, box: rnd() < 0.35, curtain: rnd() < 0.5 });
+          for (const r of up) win(g, c, f.Y(r + 1.75), 1.15, 1.75, { ...ws, box: rnd() < 0.2, curtain: rnd() < 0.5 });
+        }
+      };
+      box4(-28.4, -5.3, -11, 5.4, TOP, facade(UP), ['+u']);
+      box4(3.7, 39.5, -9.5, 5.4, TOP, facade(UP), ['-u']);
+      box4(-39.6, -5.3, 5.4, 10, 11.0, facade(UP.slice(0, 2)), ['-v']);
+      wall([-28.4, 5.4], [-39.6, 5.4], 11.0, (g, f) => facade(UP.slice(0, 2))(g, f));
+      box4(12.9, 19.6, 5.4, 10.9, TOP, facade(UP), ['-v']);
+      box4(-5.3, 3.7, -11.4, 5.4, TT, (g, f) => {          // the tower: granite ashlar with quoins, balconies on three floors, the name, and arched windows at the top
+        ashlar(g, 0, 0, f.L, f.H, '#a29e95', 1.1, 0.42);
+        for (let y = f.Y(TT), i = 0; y < f.Y(0); y += 0.42, i++) for (const x of [0, f.L - (i % 2 ? 0.55 : 0.95)]) rect(g, tone('#bdb9af', R(0.95, 1.05)), x, y + 0.02, i % 2 ? 0.55 : 0.95, 0.38);
+        rect(g, '#b8b4aa', 0, f.Y(TT - 0.1), f.L, 0.45); rect(g, 'rgba(0,0,0,0.35)', 0, f.Y(TT - 0.55), f.L, 0.06);
+        eaves(g, f, 1.2, 0.3);
+        const front = f.side === '-v', cols = front ? [-2.7, 0, 2.7].map(c => f.L / 2 + c) : spaced(f.L, 3.45);
+        for (const c of cols) {
+          if (!(front && Math.abs(c - f.L / 2) < 1)) win(g, c, f.Y(3.3), 1.2, 2.3, { ...ws, arch: true, sw: 0.12, surround: '#c4c0b6' });
+          for (const r of UP) win(g, c, f.Y(r + (front ? 2.2 : 1.75)), 1.15, front ? 2.2 : 1.75, { ...ws, sw: 0.1, surround: '#c4c0b6', curtain: rnd() < 0.5 });
+          for (const d of [-0.42, 0, 0.42]) win(g, c + d, f.Y(17.75), 0.34, 1.6, { frame: '#e8e4da', arch: true, sw: 0.06, surround: '#c4c0b6', bars: [0.5] });
+        }
+        if (front) {
+          win(g, f.L / 2, f.Y(3.0), 1.7, 3.0, { frame: '#4a3326', arch: true, sw: 0.18, surround: '#c4c0b6', bars: [0.33], sky: '#4a3326' });
+          text(g, 'HOTEL', f.L / 2, f.Y(15.45), 0.5, '#1c1713', { stroke: '#b8954a', sw: 0.03, spacing: 0.1 });
+          text(g, 'GLACIER DU RHONE', f.L / 2, f.Y(14.55), 0.56, '#1c1713', { stroke: '#b8954a', sw: 0.03 });
+        }
+      });
+      const redTrim = mat('#8f241c', 0.85);
+      hip(slate, -28.4, 3.15, -11, 5.4, TOP, 4.2, 0.55, redTrim);
+      hip(slate, -4.75, 39.5, -9.5, 5.4, TOP, 4.2, 0.55, redTrim);
+      hip(slate, -5.3, 3.7, -11.4, 5.4, TT, 3.0, 0.45, redTrim);
+      hip(slate, -39.6, -5.3, 5.4, 10, 11.0, 1.9, 0.45, redTrim);
+      hip(slate, 12.9, 19.6, 5.4, 10.9, TOP, 2.8, 0.5, redTrim);
+      const darkSlate = mat('#3b4046', 0.7), df = dormerFront(1.3, 1.9, (g, f) => { rect(g, '#3b4046', 0, 0, f.L, f.H); win(g, f.L / 2, 0.25, 0.95, 1.4, { frame: '#f1eee6', curtain: rnd() < 0.5 }); });
+      for (const [u0, u1, v0] of [[-28.4, -5.3, -11], [3.7, 39.5, -9.5]]) spaced(u1 - u0, 3.45).forEach((c, i) => { if (i % 2 === 0) dormer(df, darkSlate, slate, u0 + c, v0 + 0.6, 0, -1, TOP + 0.3, 1.3, 1.9, 5); });
+      const spire = new THREE.ConeGeometry(0.5, 4.2, 8).translate(-0.8, TT + 3.0 + 2.1, -6.9); add(darkSlate, spire);
+      add(mat('#c9a443', 0.35), new THREE.SphereGeometry(0.17, 10, 8).translate(-0.8, TT + 7.3, -6.9));
+      const chim = mat('#b9ad8a');
+      for (const [u, v] of [[-22, -2], [-12, -2], [10, -1.5], [22, -1.5], [33, -1.5]]) chimney(chim, u, v, 0.8, 1.0, TOP + 2, TOP + 5.3);
+      for (const y of [4.85, 8.3, 11.75]) balcony(mat('#8d8a83'), -0.8, -11.4, 0, -1, y, 7.4, 1.1);
+      box(mat('#8a867e'), -2.6, 1.0, -12.6, -11.4, B.bot, 0.18); box(mat('#8a867e'), -2.6, 1.0, -12.0, -11.4, B.bot, 0.36);     // the entrance steps
+    };
+
+    LANDMARKS['Hôtel Glacier du Rhône'].door = [-0.8, -12.8];
+
+    LANDMARKS['Hotel Furkablick'] = () => {     // 1893 at the top of the pass: a tall weathered block with red and striped shutters and iron balconies, and a lower gabled wing
+      const PL = '#d2c3ae', TT = 16.2, KR = [0.9, 4.3, 7.5, 10.7, 13.8];
+      const ws = { frame: '#efece6', sc: '#a8261f', sill: '#d4ccbf' };
+      const pick = () => { const r = rnd(); return r < 0.45 ? { ...ws, shutters: 'stripe', closed: true } : { ...ws, shutters: 'board', curtain: r < 0.75 }; };
+      box4(1.5, 13.4, -7.7, 6.1, TT, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, PL, 0.05);
+        g.fillStyle = 'rgba(150,140,128,0.5)';                                        // the ashlar lines painted on the plaster, and quoins at the corners
+        for (let y = f.Y(TT) + 0.55, i = 0; y < f.Y(0); y += 0.55, i++) { g.fillRect(0, y, f.L, 0.02); for (let x = (i % 2) * 0.65; x < f.L; x += 1.3) g.fillRect(x, y, 0.02, 0.55); }
+        for (let y = f.Y(TT), i = 0; y < f.Y(0); y += 0.55, i++) for (const x of [0, f.L - (i % 2 ? 0.45 : 0.8)]) { rect(g, tone(PL, 1.04), x, y + 0.02, i % 2 ? 0.45 : 0.8, 0.51); }
+        for (const h of [3.6, 6.8]) { rect(g, '#efe9df', 0, f.Y(h + 0.18), f.L, 0.18); rect(g, 'rgba(0,0,0,0.2)', 0, f.Y(h), f.L, 0.04); }
+        ashlar(g, 0, f.Y(0.5), f.L, f.H, '#8b857b', 0.8, 0.4); eaves(g, f, 1.6, 0.4);
+        const cols = spaced(f.L, 2.75);
+        for (const r of KR) for (const c of cols) win(g, c, f.Y(r + 1.55), 1.05, 1.55, f.side[1] === 'v' && rnd() < 0.7 ? { ...ws, shutters: 'louver', sc: '#5d7a55', closed: rnd() < 0.3 } : pick());     // green louvres down the long sides
+        if (f.side === '+u') { const b = g.createLinearGradient(0, 0, f.L, 0); b.addColorStop(0, 'rgba(80,120,185,0.25)'); b.addColorStop(0.3, 'rgba(80,120,185,0.85)'); b.addColorStop(1, 'rgba(80,120,185,0.6)'); g.fillStyle = b; g.fillRect(0.9, f.Y(13.45), f.L - 1.8, 0.85);
+          text(g, 'HOTEL FURKABLICK', f.L / 2, f.Y(12.78), 0.62, '#5a2d1e', { spacing: 0.08, shadow: 'rgba(255,255,255,0.35)' }); }
+      });
+      hip(darkTin, 1.5, 13.4, -7.7, 6.1, TT, 1.3, 1.1, mat('#2f3d34', 0.7));
+      const chim = mat('#cfc6b8');
+      for (const [u, v] of [[4.5, -2], [10.5, 2.5]]) chimney(chim, u, v, 0.7, 0.9, TT + 0.3, TT + 2.6);
+      for (const [u, r] of [[1.5 + 2.4, 7.5], [1.5 + 9.5, 7.5], [1.5 + 6.0, 10.7]]) balcony(mat('#7a746b'), u, -7.7, 0, -1, r - 0.06, 1.8, 0.8);
+      for (const [v, r] of [[-7.7 + 4.15, 10.7], [-7.7 + 9.65, 10.7], [-7.7 + 1.4, 7.5], [-7.7 + 12.4, 7.5]]) balcony(mat('#7a746b'), 13.4, v, 1, 0, r - 0.06, 1.8, 0.8);
+      // the wing: white plaster on a grey plinth, two storeys and an attic under a steep roof of dark sheet metal
+      const WT = 7.2, WR = 5.4, white = '#ebe8e1';
+      box4(-13.4, 1.5, -7.7, 4.1, WT, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, white, 0.01); rect(g, '#9b968d', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 0.8, 0.3);
+        if (f.side === '-u') {
+          for (const x of [3.0, 8.8]) win(g, x, f.Y(2.5), 1.1, 1.6, { ...ws, shutters: 'board' });
+          for (const x of [1.8, 4.4, 7.4, 10.0]) win(g, x, f.Y(5.6), 1.05, 1.6, { ...ws, curtain: rnd() < 0.6 });
+          rect(g, 'rgba(80,120,185,0.7)', 2.0, f.Y(8.15), f.L - 4.0, 0.72); text(g, 'FURKABLICK', f.L / 2 + 1.4, f.Y(7.6), 0.55, '#8a3b22', { spacing: 0.12 });
+          for (const x of [f.L / 2 - 1.5, f.L / 2 + 1.5]) win(g, x, f.Y(10.2), 1.0, 1.4, { ...ws, shutters: 'board' });
+          win(g, f.L / 2, f.Y(11.8), 0.7, 0.8, { ...ws, shutters: 'stripe', closed: true });
+        } else if (f.side !== '+u') {
+          const green = { ...ws, shutters: 'louver', sc: '#2f6a3a' };
+          for (const c of spaced(f.L, 2.4)) { win(g, c, f.Y(2.5), 1.0, 1.55, green); win(g, c, f.Y(5.6), 1.0, 1.55, { ...green, closed: rnd() < 0.6 }); }
+          if (f.side === '-v') { rect(g, 'rgba(80,120,185,0.7)', 1.6, f.Y(3.75), 2.6, 0.5); text(g, 'REST', 2.9, f.Y(3.37), 0.36, '#8a3b22'); }
+        }
+      }, ['+u'], { '-u': WR });
+      gable(darkTin, -13.4, 1.5, -7.7, 4.1, WT, WR, 0.7, 0.6, 0, mat('#dedad2', 0.85));
+      const df = dormerFront(3.0, 2.0, (g, f) => { rect(g, white, 0, 0, f.L, f.H); for (const x of [0.8, 2.2]) win(g, x, 0.25, 0.85, 1.35, { ...ws, shutters: 'louver', sc: '#2f6a3a', closed: true }); });
+      for (const u of [-9.6, -3.4]) dormer(df, mat(white), darkTin, u, -7.0, 0, -1, WT + 0.6, 3.0, 2.0, 3, 0.9);
+    };
+    LANDMARKS['Hotel Furkablick'].door = [-6, -8.5];
+
+    for (const h of real.osm.houses) {
+      const model = LANDMARKS[h[8]]; if (!model) continue;
+      const [x, z, w, d, ang] = h, c = Math.cos(ang), s = Math.sin(ang), at = (u, v) => meshH(x + u * c - v * s, z + u * s + v * c);
+      const y0 = at(...(model.door || [0, 0])), g = (u, v) => at(u, v) - y0;      // the ground floor level with the ground at its door
+      let lo = 0; for (let u = -w / 2 - 6; u <= w / 2 + 6; u += 1.5) for (let v = -d / 2 - 6; v <= d / 2 + 6; v += 1.5) lo = Math.min(lo, g(u, v));
+      parts = new Map(); B = { g, bot: lo - 0.4 }; model();
+      const grp = new THREE.Group(); grp.position.set(x, y0, z); grp.rotation.y = -ang;
+      for (const [m, gs] of parts) { const mesh = new THREE.Mesh(mergeGeometries(gs), m); mesh.castShadow = m !== iron; mesh.receiveShadow = true; grp.add(mesh); }
+      scene.add(grp); landmarks++;
+    }
+    st0.landmarks = landmarks;
+  }
+
+  // Any other building a course names, from its mapped footprint and height: hotels and houses of plaster on a stone plinth, with a row of
+  // shuttered windows to each storey counted down from the eaves; barns and huts of larch boards; all under roofs of grey stone slabs.
+  if (PEAKS && real.osm.houses && real.osm.houses.some(h => !LANDMARKS[h[8]])) {
+    const HS = real.osm.houses.filter(h => !LANDMARKS[h[8]]), STOREY = 3.0, BAY = 3.4;
     const tex = (c, aniso) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || MAX_ANISO; return t; };
     // one bay of one storey: 256 px across 3.4 m, 256 px up 3 m
     const [pc, pg] = canvas2d(256, 256);
@@ -3743,7 +4092,7 @@ st.sleigh = () => audio && xmas ? sleighBy() : 'No sound yet'; st.church = () =>
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
 
 /* ---------- ride ---------- */
-const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face)
+const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null, cam: QS.has('cam') ? QS.get('cam').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face, and how far above its ground, 20 m unless given; cam: x,z to stand at instead of on the road)
 const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
 
@@ -4121,9 +4470,10 @@ function tick() {
   const sway = Math.sin(phase);
   camera.position.copy(pose.p).addScaledVector(pose.r, LANE + sway * 0.004 * effort);
   if (pinesNear) pinesNear(camera.position);
+  if (PH.cam) camera.position.set(PH.cam[0], meshH(PH.cam[0], PH.cam[1]), PH.cam[1]);
   camera.position.y += PH.h;
   look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += PH.look;
-  if (PH.at) look.set(PH.at[0], meshH(PH.at[0], PH.at[1]) + 20, PH.at[1]);
+  if (PH.at) look.set(PH.at[0], meshH(PH.at[0], PH.at[1]) + (PH.at[2] ?? 20), PH.at[1]);
   camera.lookAt(look);
   if (PH.yaw) camera.rotateOnWorldAxis(up0, PH.yaw);
   camera.rotateZ(-lean);
