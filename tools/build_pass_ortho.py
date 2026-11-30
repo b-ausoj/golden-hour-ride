@@ -28,7 +28,8 @@ KEY = sys.argv[1]
 # Grimsel: 2023, flown with the sun highest, covers the top and the Valais side; 2018 the Haslital below; 2021 anything left.
 # Grosse Scheidegg, both sides: 2024, under the Wetterhorn's shadow least and free of cloud; 2018 the corners.
 FLIGHT = {'gotthard': ['2018'], 'furka': ['2023', '2018'], 'grimsel': ['2023', '2018', '2021'],
-          'scheidegg_grindelwald': ['2024', '2018'], 'scheidegg_meiringen': ['2024', '2018']}
+          'scheidegg_grindelwald': ['2024', '2018'], 'scheidegg_meiringen': ['2024', '2018'],
+          'rapperswil': ['2019', '2022', '2023']}                 # Rapperswil: 2019, the greenest, with the fewest fields fresh cut
 YEARS = sys.argv[2].split(',') if len(sys.argv) > 2 else FLIGHT.get(KEY, [])
 OUT, RELIEF, PX = f'assets/{KEY}_ortho.jpg', f'assets/{KEY}_relief.jpg', 4096      # 11.2 km in 4096 pixels: 2.7 m a pixel
 STAC = 'https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10/items'
@@ -228,8 +229,8 @@ print('wrote', OUT, os.path.getsize(OUT) // 1024, 'KB')
 
 # ---- the fine relief: the 2 m heights' slope, less the slope of the 10 m mesh drawn from them
 def alti(k):
-    f = next(n for n in sorted(os.listdir(CACHE), reverse=True) if n.startswith('alti_%d-%d_' % k))
-    return k, np.asarray(Image.open(os.path.join(CACHE, f)), np.float32)
+    f = next((n for n in sorted(os.listdir(CACHE), reverse=True) if n.startswith('alti_%d-%d_' % k)), None)
+    return k, np.asarray(Image.open(os.path.join(CACHE, f)), np.float32) if f else np.full((500, 500), -9999, np.float32)     # off the survey: no data
 h2 = np.zeros(mos.shape[:2], np.float32)
 with ThreadPoolExecutor(6) as ex:
     for (i, j), a in ex.map(alti, keys): h2[(j1 - 1 - j) * 500:(j1 - j) * 500, (i - i0) * 500:(i - i0 + 1) * 500] = a

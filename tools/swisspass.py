@@ -262,15 +262,40 @@ def build(c):
     for _ in range(2): med = [sum(med[max(0, k - 7): k + 8]) / len(med[max(0, k - 7): k + 8]) for k in range(len(med))]
     hts = med
 
-    # ---- where the ride starts and ends: at the top of the pass, and wherever the course says below it
-    top = max(range(len(line)), key=lambda k: hts[k])
-    cut = min(len(line), top + int(c['runout'] / STEP))
-    line, hts = line[:cut], hts[:cut]
-    start = c['start'](line, hts, top)
-    print('road heights: start %.0f m, top %.0f m, missing %d of %d' % (hts[start], hts[top], miss, len(hts)))
-    grades = [(hts[k + 8] - hts[k]) / 20 * 100 for k in range(start, top - 8)]
-    print('climb %.2f km, %.0f m up, average %.1f%%, steepest %.1f%%' % ((top - start) * STEP / 1000, hts[top] - hts[start], (hts[top] - hts[start]) / ((top - start) * STEP) * 100, max(grades)))
-    for watts in (170, 220, 240): t = ride_time(hts, start, top, watts); print('  at %d W: %d:%02d' % (watts, t // 60, t % 60))
+    # ---- where the ride starts and ends: at the top of the pass, and wherever the course says below it; a loop (c['loop'])
+    # is ridden round and round from its first point, its last joining its first
+    LOOP = c.get('loop', False)
+    if LOOP:
+        start, top = 0, len(line) - 1
+        up = sum(max(0, b - a) for a, b in zip(hts[::4], hts[4::4]))
+        print('road heights: %.0f to %.0f m, missing %d of %d' % (min(hts), max(hts), miss, len(hts)))
+        print('lap %.2f km, %.0f m up, steepest %.1f%%' % (len(line) * STEP / 1000, up, max((hts[k + 8] - hts[k]) / 20 * 100 for k in range(len(hts) - 8))))
+        for watts in (170, 220, 240): t = ride_time(hts, 0, top, watts); print('  at %d W: %d:%02d a lap' % (watts, t // 60, t % 60))
+    else:
+        top = max(range(len(line)), key=lambda k: hts[k])
+        cut = min(len(line), top + int(c['runout'] / STEP))
+        line, hts = line[:cut], hts[:cut]
+        start = c['start'](line, hts, top)
+        print('road heights: start %.0f m, top %.0f m, missing %d of %d' % (hts[start], hts[top], miss, len(hts)))
+        grades = [(hts[k + 8] - hts[k]) / 20 * 100 for k in range(start, top - 8)]
+        print('climb %.2f km, %.0f m up, average %.1f%%, steepest %.1f%%' % ((top - start) * STEP / 1000, hts[top] - hts[start], (hts[top] - hts[start]) / ((top - start) * STEP) * 100, max(grades)))
+        for watts in (170, 220, 240): t = ride_time(hts, start, top, watts); print('  at %d W: %d:%02d' % (watts, t // 60, t % 60))
+    # A stretch ridden out and back (c['twoway']): where the road comes back along itself the other way, the later pass draws
+    # nothing of its own and rides on the earlier one's road. (Its points must lie on the earlier ones: the course snaps them.)
+    dup = []
+    if c.get('twoway'):
+        cellk = lambda p: (int(p[0] // 8), int(p[1] // 8)); hb = {}
+        for k, p in enumerate(line): hb.setdefault(cellk(p), []).append(k)
+        dirn = lambda k: (lambda a, b: ((b[0] - a[0]) / (math.dist(a, b) or 1), (b[1] - a[1]) / (math.dist(a, b) or 1)))(line[max(0, k - 2)], line[min(len(line) - 1, k + 2)])
+        flag = [False] * len(line)
+        for k, p in enumerate(line):
+            dk, (ci, cj) = dirn(k), cellk(p)
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    for j in hb.get((ci + di, cj + dj), ()):
+                        if j < k - 120 and math.dist(p, line[j]) < 2.5 and (lambda dj_: dj_[0] * dk[0] + dj_[1] * dk[1])(dirn(j)) < -0.8: flag[k] = True
+        dup = [[round(a * STEP), round(b * STEP)] for a, b in runs(flag) if (b - a) * STEP > 20]
+        print('ridden both ways: %.1f km of the lap, in %d stretches' % (sum(b - a for a, b in dup) / 1000, len(dup)))
     curv = []
     for k in range(4, len(line) - 4):
         a, b, cc = line[k - 4], line[k], line[k + 4]
@@ -338,11 +363,11 @@ def build(c):
     total = (len(line) - 1) * STEP
     at = lambda m: round(m / total, 4)         # world sounds sit at a fraction of the road
     course = {'name': c['name'], 'size': size, 'cells': cells, 'origin': [cE, cN], 'proj': 'lv95', 'alt': ALT,
-              'demMin': lo, 'demMax': hi, 'road': road, 'start': round(start * STEP), 'finish': round(top * STEP), 'look': 'alps', 'drive': 'right',
-              'sunAz': c['sunAz'], 'sunElev': c['sunElev'], 'snow': [c['snow'][0] - ALT, c['snow'][1] - ALT], 'top': [c['top'], '%d m' % round(hts[top] + ALT)],
+              'demMin': lo, 'demMax': hi, 'road': road, 'start': round(start * STEP), **({} if LOOP else {'finish': round(top * STEP), 'top': [c['top'], '%d m' % round(hts[top] + ALT)]}),
+              'look': 'alps', 'drive': 'right', 'sunAz': c['sunAz'], 'sunElev': c['sunElev'], 'snow': [c['snow'][0] - ALT, c['snow'][1] - ALT], **({'dup': dup} if dup else {}),
               'sounds': c['sounds'](at, start * STEP, top * STEP), 'surface': surface, **c.get('extra', {}),
               **({'tunnels': [[round(a * STEP), round(b * STEP)] for a, b in truns if a < cut]} if truns else {}),
-              'credit': 'Route © OpenStreetMap contributors. Heights: swisstopo swissALTI3D.',
+              'credit': c.get('route_credit', 'Route © OpenStreetMap contributors.') + ' Heights: swisstopo swissALTI3D.',
               'dem': base64.b64encode(dem).decode()}
     open(f'assets/{K}.js', 'w').write(f'window.RIDE_COURSES = window.RIDE_COURSES || {{}};\nwindow.RIDE_COURSES.{K} = ' + json.dumps(course) + ';\n')
     print(f'wrote assets/{K}.js', os.path.getsize(f'assets/{K}.js') // 1024, 'KB;', len(road), 'road points')
