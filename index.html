@@ -2298,20 +2298,154 @@ if (!real && !SEASON) {
   wildNow = () => cur && { kind: cur.k, mode: cur.mode, ahead: Math.round(wrap(cur.s0 - st.s)), members: cur.members.map(m => m.state), altitude: Math.round(altAt(at(st.s, q0).p.y)), where: cur.members.map(m => m.a.position.toArray().map(Math.round)) };
 
   /* the herds on the alp farms: Swiss breeds; most of a herd is one breed, with a few others */
-  const hutMats = [0x8a857c, 0x5b3f29, 0x6a6762, 0x211a15].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
-  const hut = (G, x, z, a) => {                            // an alp hut: dry-stone walls, a timber gable, a roof of stone slabs; and a wooden trough by the door
-    const y = Math.min(meshH(x - 3, z - 3), meshH(x + 3, z - 3), meshH(x - 3, z + 3), meshH(x + 3, z + 3)) - 0.3, h = new THREE.Group(); h.position.set(x, y, z); h.rotation.y = a; G.add(h);
-    const box = (m, px, py, pz, sx, sy, sz, rz = 0) => { const b = new THREE.Mesh(CUBE, hutMats[m]); b.position.set(px, py, pz); b.scale.set(sx, sy, sz); b.rotation.z = rz; b.castShadow = b.receiveShadow = true; h.add(b); };
-    box(0, 0, 1.3, 0, 7, 2.6, 5); box(1, 3.45, 3.0, 0, 0.12, 0.9, 4.6); box(1, -3.45, 3.0, 0, 0.12, 0.9, 4.6);
-    for (const s of [-1, 1]) box(2, 0, 3.45, s * 1.45, 7.8, 0.22, 3.4, 0), h.children.at(-1).rotation.set(s * 0.6, 0, 0);
-    box(3, 3.51, 1.0, 0.8, 0.05, 1.9, 0.95); box(3, 3.51, 1.8, -1.3, 0.05, 0.6, 0.7);                                        // the door and a small window
-    box(1, 4.6, 0.35, -1.6, 0.8, 0.5, 2.6);
+  /* alp huts, after the real ones. Lower alps: a low log hut on a dry-stone footing, its shallow roof of weathered shingles
+     held down by rows of stones, boarded gables, small shuttered windows, firewood under the eaves and a log trough with
+     a spout. Above about 1650 m: a squat dry-stone hut under a heavy roof of stone slabs, with a stone chimney. Textures
+     are drawn here (own random numbers, so the rest of the world is unchanged), 2 m to a texture; each hut is merged to
+     one mesh per material. */
+  const HUT = (() => {
+    let s = 9137; const pr = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; return t; };
+    const rgb = (r, g, b, k = 1) => `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
+    // squared timbers: ten courses to 2 m, sun-burnt dark brown going silver-grey, with checks along the grain and tight dark joints
+    const [lc, lg] = canvas2d(512, 512);
+    for (let i = 0; i < 10; i++) {
+      const y0 = i * 512 / 10, h = 512 / 10, k = 0.8 + 0.4 * pr(), grey = pr() * 0.5;
+      const c0 = [76 + 30 * grey, 58 + 34 * grey, 42 + 36 * grey];
+      const gr = lg.createLinearGradient(0, y0, 0, y0 + h);
+      gr.addColorStop(0, rgb(c0[0] + 14, c0[1] + 12, c0[2] + 10, k)); gr.addColorStop(0.5, rgb(...c0, k)); gr.addColorStop(1, rgb(c0[0] - 16, c0[1] - 14, c0[2] - 12, k));
+      lg.fillStyle = gr; lg.fillRect(0, y0, 512, h);
+      for (let x = 0; x < 512; x += 30 + pr() * 60) { lg.fillStyle = `rgba(${200 * grey | 0},${190 * grey | 0},${175 * grey | 0},${0.08 + pr() * 0.1})`; lg.fillRect(x, y0, 20 + pr() * 60, h); }   // patches weathered silver
+      for (let n = 0; n < 40; n++) { lg.strokeStyle = `rgba(22,16,12,${0.25 + pr() * 0.35})`; lg.lineWidth = 0.6 + pr() * 1.2; const yy = y0 + h * (0.15 + 0.7 * pr()), x = pr() * 512; lg.beginPath(); lg.moveTo(x, yy); lg.lineTo(x + 30 + pr() * 160, yy + (pr() - 0.5) * 2); lg.stroke(); }   // checks and grain
+      lg.fillStyle = 'rgba(12,9,7,0.9)'; lg.fillRect(0, y0, 512, 3); lg.fillStyle = 'rgba(255,240,220,0.06)'; lg.fillRect(0, y0 + 3, 512, 2);                      // the joint, the arris above it
+    }
+    // dry-stone masonry: flat-faced stones of mixed sizes butting together in rough courses, thin dark joints where their
+    // corners do not meet, a few long through-stones
+    const stoneTex = (base, spread, rows) => {
+      const [c, g] = canvas2d(512, 512); g.fillStyle = '#24211e'; g.fillRect(0, 0, 512, 512);
+      const H = 512 / rows, j = () => 1 + pr() * 4;
+      for (let r = 0; r < rows; r++) { let x = -pr() * 60;
+        while (x < 512) {
+          const w = H * (pr() < 0.12 ? 2.4 : 0.8 + pr() * 1.2), y = r * H, split = pr() < 0.3, l0 = base + (pr() - 0.5) * spread;
+          for (const [yy, hh] of split ? [[y, H * 0.45], [y + H * 0.45, H * 0.55]] : [[y, H]]) {                   // now and then two thin stones in one course
+            const l = split ? l0 + (pr() - 0.5) * spread * 0.6 : l0, warm = (pr() - 0.5) * 12;
+            const pts = [[x + j(), yy + j()], [x + w * (0.3 + pr() * 0.4), yy + j() * 0.5], [x + w - j(), yy + j()], [x + w - j(), yy + hh - j()], [x + w * (0.3 + pr() * 0.4), yy + hh - j() * 0.5], [x + j(), yy + hh - j()]];
+            for (const dx of [0, -512, 512]) {
+              g.fillStyle = `rgb(${l + warm | 0},${l | 0},${l - warm - 3 | 0})`; g.beginPath(); pts.forEach(([px, py], k) => k ? g.lineTo(px + dx, py) : g.moveTo(px + dx, py)); g.closePath(); g.fill();
+              g.fillStyle = 'rgba(255,250,240,0.07)'; g.fillRect(x + dx + 4, yy + 3, w - 8, Math.max(2, hh * 0.16));        // the lit upper face
+              g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(x + dx + 3, yy + hh * 0.8, w - 6, hh * 0.17);
+              for (let n = 0; n < 4; n++) { g.fillStyle = `rgba(${pr() < 0.5 ? '0,0,0' : '255,255,255'},0.06)`; g.fillRect(x + dx + pr() * w, yy + pr() * hh, 3 + pr() * 12, 2 + pr() * 5); }
+            }
+            if (pr() < 0.25) { g.fillStyle = `rgba(${150 + pr() * 40 | 0},${140 + pr() * 30 | 0},72,0.28)`; g.beginPath(); g.arc(x + pr() * w, yy + pr() * hh, 2 + pr() * 6, 0, 6.283); g.fill(); }   // lichen
+          }
+          x += w;
+        } }
+      return tex(c);
+    };
+    // shingles: rows of narrow split boards, weathered grey with brown, a shadow line under each row
+    const [hc, hg] = canvas2d(512, 512); hg.fillStyle = '#3a3430'; hg.fillRect(0, 0, 512, 512);
+    for (let r = 0; r < 12; r++) { const h = 512 / 12, y = r * h; let x = (r % 2) * 9 - 18;
+      while (x < 512) { const w = 14 + pr() * 22, l = 78 + pr() * 46, warm = pr() * 14;
+        hg.fillStyle = `rgb(${l + warm | 0},${l + warm * 0.4 | 0},${l - 6 | 0})`; hg.fillRect(x + 1, y + 2, w - 2, h - 2);
+        hg.fillStyle = 'rgba(0,0,0,0.22)'; hg.fillRect(x + 1, y + h * 0.72, w - 2, h * 0.28);                                               // weathered lower ends
+        for (let n = 0; n < 3; n++) { hg.fillStyle = 'rgba(30,26,22,0.3)'; hg.fillRect(x + 2 + pr() * (w - 4), y + 2, 1, h - 3); }
+        x += w; }
+      hg.fillStyle = 'rgba(10,8,6,0.55)'; hg.fillRect(0, y, 512, 3); }
+    // stone slabs (the high huts): big overlapping grey slabs with lichen
+    const [pc, pg] = canvas2d(512, 512); pg.fillStyle = '#2a2826'; pg.fillRect(0, 0, 512, 512);
+    for (let r = 0; r < 3; r++) { const h = 512 / 3, y = r * h; let x = -pr() * 80;
+      while (x < 512) { const w = 120 + pr() * 150, l = 92 + pr() * 36, warm = 4 + pr() * 8;
+        pg.fillStyle = `rgb(${l + warm | 0},${l + warm * 0.5 | 0},${l - 4 | 0})`; pg.beginPath(); pg.moveTo(x + 4, y + 3 + pr() * 8); pg.lineTo(x + w - 4, y + 3 + pr() * 8); pg.lineTo(x + w - 2 - pr() * 10, y + h + 6); pg.lineTo(x + 2 + pr() * 10, y + h + 6); pg.fill();
+        pg.fillStyle = 'rgba(0,0,0,0.25)'; pg.fillRect(x + 4, y + h - 8, w - 8, 10);
+        for (let n = 0; n < 3; n++) { pg.fillStyle = `rgba(${160 + pr() * 40 | 0},${150 + pr() * 30 | 0},${70 + pr() * 30 | 0},0.4)`; pg.beginPath(); pg.arc(x + pr() * w, y + pr() * h, 3 + pr() * 9, 0, 6.283); pg.fill(); }
+        x += w; } }
+    // boards: vertical weathered planks with battens (the gables, the door)
+    const [bc, bg] = canvas2d(512, 512);
+    for (let x = 0; x < 512; ) { const w = 34 + pr() * 22, l = 70 + pr() * 34; bg.fillStyle = rgb(l + 8, l, l - 10); bg.fillRect(x, 0, w, 512); bg.fillStyle = 'rgba(15,10,8,0.7)'; bg.fillRect(x + w - 3, 0, 3, 512);
+      for (let n = 0; n < 14; n++) { bg.strokeStyle = 'rgba(40,30,22,0.35)'; bg.lineWidth = 1; const xx = x + 3 + pr() * (w - 6); bg.beginPath(); bg.moveTo(xx, pr() * 512); bg.lineTo(xx + (pr() - 0.5) * 4, pr() * 512); bg.stroke(); } x += w; }
+    // a woodpile seen end on
+    const [wc, wg] = canvas2d(256, 256); wg.fillStyle = '#1e1712'; wg.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 90; i++) { const x = pr() * 256, y = pr() * 256, r = 9 + pr() * 9; wg.fillStyle = rgb(176, 136, 92, 0.75 + pr() * 0.3); wg.beginPath(); wg.arc(x, y, r, 0, 6.283); wg.fill(); wg.strokeStyle = 'rgba(90,60,35,0.6)'; wg.lineWidth = 1; wg.beginPath(); wg.arc(x, y, r * 0.55, 0, 6.283); wg.stroke(); wg.strokeStyle = 'rgba(40,28,18,0.8)'; wg.lineWidth = 2; wg.beginPath(); wg.arc(x, y, r, 0, 6.283); wg.stroke(); }
+    const M = (map, o = {}) => new THREE.MeshStandardMaterial({ map, roughness: 1, ...o });
+    return {
+      log: M(tex(lc), { color: 0xd2c8bc }), stone: M(stoneTex(96, 34, 7)), wall: M(stoneTex(100, 38, 6), { side: THREE.DoubleSide }), shingle: M(tex(hc)), slab: M(tex(pc)), board: M(tex(bc), { side: THREE.DoubleSide }), pile: M(tex(wc)),
+      rock: new THREE.MeshStandardMaterial({ map: rockMap, color: 0x8e8a84, roughness: 1, flatShading: true }),
+      dark: new THREE.MeshStandardMaterial({ color: 0x15110e, roughness: 0.6 }), frame: new THREE.MeshStandardMaterial({ color: 0xcfc6b4, roughness: 0.9 }),
+      shutter: new THREE.MeshStandardMaterial({ color: 0x3c2a1e, roughness: 1 }), water: new THREE.MeshStandardMaterial({ color: 0x1d3a44, roughness: 0.08, metalness: 0.1 }),
+    };
+  })();
+  const hm4 = new THREE.Matrix4(), hq = new THREE.Quaternion(), he = new THREE.Euler(), hv = new V3(), hs = new V3(1, 1, 1);
+  // a box with its texture at 2 m a repeat on every face (offset so neighbouring boxes do not line up)
+  const mBox = (w, h, d, o = 0) => { const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+    for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const j = f * 4 + i; uv.setXY(j, uv.getX(j) * dims[f][0] * 0.5 + o, uv.getY(j) * dims[f][1] * 0.5 + o * 0.37); } return g; };
+  const hut = (G, x, z, a) => {
+    const cs = Math.cos(a), sn = Math.sin(a), W = (u, v) => [x + u * cs + v * sn, z - u * sn + v * cs];      // hut-local (u along the ridge, v across) to world
+    const corners = [[-4.4, -3.4], [4.4, -3.4], [-4.4, 3.4], [4.4, 3.4]].map(([u, v]) => ground(...W(u, v)));
+    const lo = Math.min(...corners) - 0.35, top = Math.max(...corners) + (corners.some(c => c > lo + 1.6) ? 0.2 : 0.55);   // the footing reaches down to the ground on the downhill side
+    const high = altAt(top) > 1650, parts = new Map();
+    const put = (mat, geo, px, py, pz, rx = 0, ry = 0, rz = 0) => { geo.applyMatrix4(hm4.compose(hv.set(px, py, pz), hq.setFromEuler(he.set(rx, ry, rz)), hs)); (parts.get(mat) || parts.set(mat, []).get(mat)).push(geo.index ? geo.toNonIndexed() : geo); };
+    const L = high ? 6.4 : 8, D = high ? 4.8 : 6, wallH = high ? 2.2 : 1.9, pitch = high ? 0.42 : 0.38, eave = high ? 0.35 : 0.85, gab = high ? 0.25 : 0.65;
+    const rise = Math.tan(pitch) * D / 2;
+    // walls: the footing, then logs (or stone all the way up)
+    put(HUT.stone, mBox(L + 0.1, top - lo, D + 0.1, 0.3), 0, (lo + top) / 2 - lo, 0);
+    if (high) put(HUT.wall, mBox(L, wallH, D, 0.7), 0, top - lo + wallH / 2, 0);
+    else {
+      put(HUT.log, mBox(L, wallH, D), 0, top - lo + wallH / 2, 0);
+      for (let c = 0; c < 8; c++) for (const [su, sv] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {                  // the log ends crossing at the corners, course by course
+        const y = top - lo + (c + 0.5) * wallH / 8, along = c % 2 === 0;
+        put(HUT.log, mBox(along ? 0.5 : 0.24, wallH / 8 * 0.92, along ? 0.24 : 0.5, c * 0.13), su * (L / 2 + (along ? 0.13 : 0.02)), y, sv * (D / 2 + (along ? 0.02 : 0.13)));
+      }
+    }
+    const eaveY = top - lo + wallH;
+    // the gables: boards on the log hut, stone on the high one
+    const gable = new THREE.Shape([new THREE.Vector2(-D / 2, 0), new THREE.Vector2(D / 2, 0), new THREE.Vector2(0, rise)]);
+    for (const su of [-1, 1]) { const g = new THREE.ShapeGeometry(gable), uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.5, uv.getY(i) * 0.5);
+      put(high ? HUT.wall : HUT.board, g, su * L / 2, eaveY - 0.02, 0, 0, su * Math.PI / 2); }
+    // the roof: two slopes with the overhangs, a ridge board; on the log hut, rows of stones on laths to hold the shingles down
+    const slope = (D / 2 + eave) / Math.cos(pitch), th = high ? 0.2 : 0.12;
+    for (const sv of [-1, 1]) {
+      const cx = sv * (D / 2 + eave) / 2, cy = eaveY + rise - Math.tan(pitch) * (D / 2 + eave) / 2 + th / 2;
+      put(high ? HUT.slab : HUT.shingle, mBox(L + 2 * gab, th, slope, sv * 0.21), 0, cy, cx, sv * pitch, 0, 0);
+      if (!high) for (const f of [0.22, 0.52, 0.82]) {
+        const d = f * slope, vv = sv * d * Math.cos(pitch), yy = eaveY + rise + th - d * Math.sin(pitch);
+        put(HUT.shutter, new THREE.CylinderGeometry(0.05, 0.05, L + 2 * gab - 0.3, 6).rotateZ(Math.PI / 2), 0, yy + 0.04, vv);
+        for (let k = 0; k < 9; k++) { const r = 0.16 + pr2() * 0.14, g = new THREE.IcosahedronGeometry(1, 0); g.scale(r * (1 + pr2() * 0.4), r * 0.7, r * (1 + pr2() * 0.3));
+          put(HUT.rock, g, (k / 8 - 0.5) * (L + 2 * gab - 0.8) + (pr2() - 0.5) * 0.3, yy + r * 0.55, vv + sv * (pr2() - 0.5) * 0.15, pr2(), pr2() * 6, pr2()); }
+      }
+    }
+    put(high ? HUT.slab : HUT.board, mBox(L + 2 * gab, 0.14, 0.3), 0, eaveY + rise + th + 0.04, 0);
+    if (high) { put(HUT.wall, mBox(0.7, 1.1, 0.7, 0.4), L * 0.28, eaveY + rise * 0.6 + 0.5, D * 0.12); put(HUT.slab, mBox(0.95, 0.1, 0.95), L * 0.28, eaveY + rise * 0.6 + 1.1, D * 0.12); }   // the chimney with its cap stone
+    // the door in the gable end, windows in the long sides (frame, dark glass, a pair of shutters)
+    const floor = top - lo;
+    put(HUT.frame, mBox(0.08, 1.95, 1.15), L / 2 + 0.03, floor + 0.97, -0.6); put(HUT.board, mBox(0.06, 1.85, 1.0), L / 2 + 0.06, floor + 0.93, -0.6);
+    { const sy = ground(...W(L / 2 + 0.45, -0.6)) - lo; if (floor - sy > 0.15) put(HUT.stone, mBox(0.7, floor - sy + 0.3, 1.3, 0.6), L / 2 + 0.35, (floor + sy) / 2 - 0.15, -0.6); }   // a stone step up to the door
+    for (const sv of [-1, 1]) for (const fu of high ? [0.15] : [-0.25, 0.2]) {
+      const u = fu * L, y = floor + wallH * 0.55, wv = 0.55;
+      put(HUT.frame, mBox(wv + 0.12, wv + 0.12, 0.06), u, y, sv * (D / 2 + 0.02)); put(HUT.dark, mBox(wv, wv, 0.06), u, y, sv * (D / 2 + 0.04));
+      if (!high) for (const s2 of [-1, 1]) put(HUT.shutter, mBox(wv * 0.55, wv + 0.08, 0.04, 0.2), u + s2 * (wv * 0.62 + 0.08), y, sv * (D / 2 + 0.05));
+    }
+    if (!high) {
+      const gy = (u, v) => ground(...W(u, v)) - lo;                                                                    // the ground at a point, in the hut's frame
+      { const py = gy(-L * 0.2, -(D / 2 + 0.32)); put(HUT.pile, mBox(2.6, 1.3, 0.55), -L * 0.2, py + 0.6, -(D / 2 + 0.32)); }   // firewood stacked under the eaves
+      // a log trough on two stones, a spout post, its stream
+      const tu = L / 2 + 1.6, tv = 1.6, ty = ground(...W(tu, tv)) - lo;
+      put(HUT.log, mBox(2.2, 0.42, 0.55, 0.5), tu, ty + 0.5, tv); put(HUT.water, mBox(2.0, 0.02, 0.4), tu, ty + 0.68, tv);
+      for (const k of [-0.7, 0.7]) put(HUT.rock, new THREE.IcosahedronGeometry(0.28, 0).scale(1, 0.8, 1), tu + k, ty + 0.18, tv);
+      put(HUT.board, mBox(0.14, 1.1, 0.14), tu - 1.2, ty + 0.55, tv); put(HUT.dark, new THREE.CylinderGeometry(0.025, 0.025, 0.4, 6).rotateZ(Math.PI / 2), tu - 1.0, ty + 1.0, tv);
+      put(HUT.water, new THREE.CylinderGeometry(0.018, 0.012, 0.3, 6), tu - 0.8, ty + 0.84, tv);
+      { const by = gy(L / 2 + 0.35, 1.3); put(HUT.board, mBox(0.32, 0.06, 1.6), L / 2 + 0.35, by + 0.45, 1.3); for (const k of [-0.6, 0.6]) put(HUT.board, mBox(0.25, 0.48, 0.08), L / 2 + 0.35, by + 0.2, 1.3 + k); }   // a bench by the door, on the ground
+    }
+    const h = new THREE.Group(); h.position.set(x, lo, z); h.rotation.y = a;
+    for (const [mat, list] of parts) { const m = new THREE.Mesh(mergeGeometries(list), mat); m.castShadow = m.receiveShadow = true; h.add(m); list.forEach(g => g.dispose()); }
+    G.add(h);
+    return high ? 'stone' : 'log';
   };
-  const CUBE = new THREE.BoxGeometry(1, 1, 1), offRoad = (x, z) => { const n = nearRoad(x, z); return !n || n.d > 10; };
+  let hs2 = 4111; const pr2 = () => (hs2 = (hs2 * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const offRoad = (x, z) => { const n = nearRoad(x, z); return !n || n.d > 10; };
   const BREEDS = { cattle: ['cow', ['braunvieh', 'braunvieh', 'braunvieh', 'simmental', 'eringer']], goats: ['goat', ['alpine', 'alpine', 'blackneck', 'saanen']], sheep: ['sheep', ['whiteface', 'whiteface', 'blacknose', 'brownhead']] };
   const herds = PASTURES.map(p => {
     const G = new THREE.Group();
-    if (p.kind !== 'sheep') { const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9); hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x)); }   // the hut stands on the far side of the pasture
+    if (p.kind !== 'sheep' || altAt(meshH(p.x, p.z)) > 1650) { const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9); p.hut = hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x)); }   // the hut stands on the far side of the pasture
     scene.add(G);
     return { ...p, G, members: [], n: p.kind === 'cattle' ? 6 + Math.floor(RN() * 5) : p.kind === 'goats' ? 8 + Math.floor(RN() * 6) : 12 + Math.floor(RN() * 10) };
   });
@@ -2351,7 +2485,7 @@ if (!real && !SEASON) {
       for (const m of hd.members) { m.a.object.visible = d < 900; if (d < 300) { m.a.setLod(d > 90 ? 2 : 1); graze(hd, m, dt, Math.hypot(m.a.position.x - cp.x, m.a.position.z - cp.z)); } }
     }
   };
-  st0.herds = herds.map(h => h.kind + ' 0');
+  st0.herds = herds.map(h => h.kind + ' 0'); st0.huts = PASTURES.map(p => p.hut ? `${p.kind} ${p.hut} ${Math.round(altAt(meshH(p.x, p.z)))} m` : null).filter(Boolean);
 }
 
 /* ---------- buildings, hedges and walls (real courses) ---------- */
