@@ -398,7 +398,7 @@ def osm_layers(c, size, cells, cE, cN, CELL, ALT, road, alti, box):
     def kind(t):
         if t.get('natural') == 'wood' or t.get('landuse') == 'forest': return 'wood'
         if t.get('natural') in ('scree', 'bare_rock'): return 'rock'
-        if t.get('natural') == 'water': return 'water'
+        if t.get('natural') == 'water' and t.get('water') not in ('river', 'stream', 'canal', 'rapids', 'ditch', 'drain'): return 'water'     # running water is not level: the photos show it
         if t.get('natural') == 'glacier': return 'ice'
     for e in els:
         t = e.get('tags', {})
@@ -456,13 +456,16 @@ def osm_layers(c, size, cells, cE, cN, CELL, ALT, road, alti, box):
             if v: bits[i >> 3] |= 1 << (i & 7)
         return m, base64.b64encode(bytes(bits)).decode()
     wood_m, woods = mask(*polys['wood']); rock_m, rock = mask(*polys['rock'])
-    lakes = []                                 # each lake: its shore, and the level of its water from the terrain model
+    lakes, sloped = [], 0                      # each lake: its shore, and the level of its water from the terrain model
     for p in polys['water'][0]:
         xs, zs = [q[0] for q in p], [q[1] for q in p]
         if max(xs) - min(xs) < 40 or max(zs) - min(zs) < 40 or not inside(sum(xs) / len(xs), sum(zs) / len(zs), 100): continue
         if p[0] != p[-1]: p = p + [p[0]]
-        level = sorted(alti.at(x + cE, cN - z) or 1e9 for x, z in p[::max(1, len(p) // 60)])
+        level = sorted(h for h in (alti.at(x + cE, cN - z) for x, z in p[::max(1, len(p) // 60)]) if h is not None)
+        if not level: continue
+        if level[int(len(level) * 0.9)] - level[int(len(level) * 0.1)] > 8: sloped += 1; continue     # its shore not level: a river mapped as an area, not a lake
         lakes.append({'y': round(level[len(level) // 4] - ALT - 0.3, 2), 'pts': [[round(x, 1), round(z, 1)] for x, z in p]})
+    if sloped: print('water with no level shore, left to the photos:', sloped)
     out = {'buildings': buildings, 'trees': trees, 'lines': lines, 'woods': woods, 'rock': rock, 'lakes': lakes,
            'credit': ('Woods, glaciers, buildings, walls and lakes' if glacier or c.get('houses') else 'Woods, walls and lakes') + ' © OpenStreetMap contributors.'}
     if glacier:
