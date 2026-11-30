@@ -132,7 +132,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="scheidegg_grindelwald">Grosse Scheidegg from Grindelwald</button><button data-p="scheidegg_meiringen">Grosse Scheidegg from Meiringen</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="scheidegg_grindelwald">Grosse Scheidegg from Grindelwald</button><button data-p="scheidegg_meiringen">Grosse Scheidegg from Meiringen</button><button data-p="rapperswil">Ironman 70.3 Rapperswil</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="ctl">
   <button id="devbtn" aria-expanded="false" title="Connect your bike, and turn on voice control"><span class="dd" id="dd-trainer"></span><span class="dd" id="dd-voice"></span><span id="devlabel">Connect bike</span></button>
@@ -265,9 +265,9 @@ const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
 // Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
-// ?course=leckhampton, gotthard, furka, grimsel, scheidegg_grindelwald or scheidegg_meiringen: a real road. Its file can also set the sun, the look of the land, the side of
+// ?course=leckhampton, gotthard, furka, grimsel, scheidegg_grindelwald, scheidegg_meiringen or rapperswil: a real road. Its file can also set the sun, the look of the land, the side of
 // the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
-const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen', 'rapperswil'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
 const DATA = 8;          // bump when the course files change, so browsers don't reuse an old copy
 const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
@@ -426,7 +426,7 @@ const SCENERY = new URLSearchParams(location.search).get('scenery');
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
   const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen', 'rapperswil'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -612,7 +612,11 @@ function nearRoad(x, z) {
 
 // Tunnels (a pass's course lists them, in metres along the road). Over one the ground keeps the mountain's own shape, and a
 // lined tube carries the road through it, standing a little way out of the hillside at each end, as a portal does.
-const RW = real && real.roadHalf || 3.5;                     // half the road's width: a course can bring a narrow one
+const RW = real && real.roadHalf || 3.5;
+const LOWLAND = !!(real && real.lowland);                      // the midlands, not the Alps: broadleaf trees among the spruce
+// A stretch ridden out and back (the course lists the second pass, in metres): that pass draws no road, verge or grass of its own; it rides on the first's
+const DUP = real && real.dup ? real.dup.map(([a, b]) => [Math.round(a / LEN * N), Math.round(b / LEN * N)]) : [];
+const isDup = i => DUP.some(([a, b]) => i >= a && i <= b);                     // half the road's width: a course can bring a narrow one
 const TUBE = { w: 5.0, wall: 4.6, vault: 2.5, ext: 12 };      // half its width, the height of its walls, the rise of its vault, how far it stands out (m)
 const TUN = real && real.tunnels ? real.tunnels.map(([a, b]) => [Math.round(a / LEN * N), Math.round(b / LEN * N)]) : [];
 const TUN_EXT = Math.round(TUBE.ext / (LEN / N));
@@ -1023,7 +1027,7 @@ if (ALPINE || PEAKS) {                                      // the glacier lake:
     return [0.2, 0.195, 0.18].map((v, c) => v / m[c]); })();
   if (granite) rocks.material.color.set(0xffffff);
   const bq = new THREE.Quaternion(), be = new THREE.Euler(), bs3 = new V3(), bps = new V3(); let bn = 0;
-  for (let t = 0; t < 40000 && bn < NB; t++) {
+  for (let t = 0; t < (LOWLAND ? 0 : 40000) && bn < NB; t++) {      // (no boulders in the midlands' fields)
     const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, d = 7 + Math.pow(rnd(), 1.7) * 150, x = P[i].x + R[i].x * d * sd, z = P[i].z + R[i].z * d * sd;
     const nr = nearRoad(x, z); if (!nr || nr.d < 6.5) continue;
     if (real && real.ice && real.ice(x, z)) continue;                                // not on the glaciers
@@ -1130,7 +1134,7 @@ function wetTex() {   // roughness in the wet: mostly damp, with glassy standing
 }
 const asphaltMap = asphaltTex();
 const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);
-const road = new THREE.Mesh(strip(-RW, 0, RW, 0, 0, 1, TILES, i => !surfAt[i]),
+const road = new THREE.Mesh(strip(-RW, 0, RW, 0, 0, 1, TILES, i => !surfAt[i] && !isDup(i)),
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
@@ -1238,7 +1242,7 @@ if (st0.sett) {
   const SETT_M = 2.5, maps = [settTex(), imgTex(imgSettN), imgTex(imgSettA)];
   for (const t of maps) t.repeat.set(7 / SETT_M, 1);
   // Each stretch of setts gets its own vertices, with v counted from a whole tile, so the texture stays sharp kilometres from the start.
-  const g = strip(-RW, 0, RW, 0, 0, 1, LEN / SETT_M, i => surfAt[i]).toNonIndexed(), uv = g.attributes.uv;
+  const g = strip(-RW, 0, RW, 0, 0, 1, LEN / SETT_M, i => surfAt[i] && !isDup(i)).toNonIndexed(), uv = g.attributes.uv;
   for (let t = 0; t < uv.count; t += 3) { const b = Math.floor(Math.min(uv.getY(t), uv.getY(t + 1), uv.getY(t + 2))); for (let k = t; k < t + 3; k++) uv.setY(k, uv.getY(k) - b); }
   const mat = new THREE.MeshStandardMaterial({ map: maps[0], normalMap: maps[1], normalScale: new THREE.Vector2(1.3, 1.3), aoMap: maps[2], aoMapIntensity: 0.7, roughnessMap: maps[2], roughness: 1, metalness: 0, envMapIntensity: 1 });
   mat.onBeforeCompile = s => {
@@ -1287,7 +1291,7 @@ if (GROUND) shoulderMat.onBeforeCompile = sh => {      // on a pass the verge is
       diffuseColor.rgb = mix(diffuseColor.rgb * 1.3, turf * clamp(grain, 0.6, 1.4), smoothstep(0.06, 0.2, vMapUv.x)); }`);
 };
 litterize(shoulderMat, 'ground'); snowify(shoulderMat, 'ground');
-for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5)]) {
+for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5, i => !isDup(i)), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5, i => !isDup(i))]) {
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
@@ -1373,7 +1377,7 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
         sc.set(h * (0.9 + rnd() * 0.5), h, h * (0.9 + rnd() * 0.5)); if (onRoad || rnd() > turf * 1.4) sc.setScalar(0);
       } else if (ALPINE) col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25);
       else col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25);
-      if (inTube(x, y, z)) sc.setScalar(0);
+      if (inTube(x, y, z) || isDup(i)) sc.setScalar(0);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, col);
     }
@@ -1974,6 +1978,7 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
     for (const [bx, bz, w] of real.osm.buildings) for (let dx = -w / 2 - 4; dx <= w / 2 + 4; dx += 10) for (let dz = -w / 2 - 4; dz <= w / 2 + 4; dz += 10) built.add(cellKey(bx + dx, bz + dz));
     for (const [x, z] of real.osm.trees) { const nr = nearRoad(x, z); if (!nr || nr.d > 5.5) spots.push([x, meshH(x, z), z]); }     // mapped street and field trees
   }
+  const nMapped = spots.length;
   for (let n = 0; n < (real ? 320000 : ALPINE ? 280000 : 70000) && spots.length < (real ? 26000 : ALPINE ? 13000 : 7000); n++) {
     const x = (rnd() - 0.5) * TS * 0.78, z = (rnd() - 0.5) * TS * 0.78;
     if (real && !real.wood(x, z)) continue;          // the cheap test first: most of a real map is not woodland
@@ -1999,6 +2004,10 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
       spots.push([x, meshH(x, z), z]);
     }
   }
+  // In the lowlands (a course says so) the mapped trees by farms, roads and villages are broadleaf, and so are about half the
+  // woods' trees below 900 m, as in the beech and spruce woods of the Swiss midlands; higher up the spruce has them to itself.
+  const broad = [];
+  if (LOWLAND) { const pines = []; spots.forEach((p, k) => (k < nMapped || (p[1] + real.alt < 900 && rnd() < 0.5) ? broad : pines).push(p)); spots.length = 0; spots.push(...pines); }
   const which = spots.map(() => vr() * folGeos.length | 0), count = folGeos.map((_, v) => which.filter(w => w === v).length);
   const fols = (LOD ? farGeos : folGeos).map((g, v) => new THREE.InstancedMesh(g, pineMat(LOD ? 'far' : 'all'), count[v])), filled = count.map(() => 0);
   const trunk = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
@@ -2048,6 +2057,30 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
     };
   }
   st0.pines = spots.length;
+  if (broad.length) {      // a rounded crown of leaf cards on a short trunk, shaded like a ball; it casts the leaves' shadow, not the cards'
+    const [lc, lg] = canvas2d(256, 256);
+    for (let i = 0; i < 900; i++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 118, l = 22 + rnd() * 46 | 0;
+      lg.fillStyle = `rgb(${l * 0.78 | 0},${l + 34},${l * 0.4 | 0})`; lg.beginPath(); lg.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.9, 5 + rnd() * 7, 3 + rnd() * 4, rnd() * 3.14, 0, 6.283); lg.fill();
+    }
+    const leaf = new THREE.CanvasTexture(lc); leaf.colorSpace = THREE.SRGBColorSpace; leaf.anisotropy = 4;
+    const bp = [], bu = [], bn = [], bi = [], C = new V3(0, 7, 0);
+    const quad = corners => { const b = bp.length / 3; corners.forEach(([x, y, z], k) => { bp.push(x, y, z); bu.push(k === 0 || k === 3 ? 0 : 1, k < 2 ? 0 : 1); const n = new V3(x, y + 1.5, z).sub(C).normalize(); bn.push(n.x, n.y, n.z); }); bi.push(b, b + 1, b + 2, b, b + 2, b + 3); };
+    for (const a of [0, 0.785, 1.571, 2.356]) { const cx = Math.cos(a) * 4.4, cz = Math.sin(a) * 4.4; quad([[-cx, 3.0, -cz], [cx, 3.0, cz], [cx, 11.2, cz], [-cx, 11.2, -cz]]); }
+    for (const y of [5.2, 7.4, 9.4]) quad([[-3.8, y, -3.8], [3.8, y, -3.8], [3.8, y, 3.8], [-3.8, y, 3.8]]);
+    const crown = new THREE.BufferGeometry(); crown.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); crown.setAttribute('uv', new THREE.Float32BufferAttribute(bu, 2)); crown.setAttribute('normal', new THREE.Float32BufferAttribute(bn, 3)); crown.setIndex(bi);
+    const fol = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ map: leaf, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }), broad.length);
+    fol.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf, alphaTest: 0.5 });
+    const stem = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0), new THREE.MeshStandardMaterial({ color: 0x4a3c30, roughness: 1 }), broad.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
+    broad.forEach(([x, y, z], i) => {
+      const s = 0.65 + rnd() * 0.65;
+      m4.compose(ps.set(x, y - 0.2, z), q.setFromAxisAngle(up, rnd() * 6.283), sc.set(s * (0.85 + rnd() * 0.3), s * (0.85 + rnd() * 0.3), s * (0.85 + rnd() * 0.3)));
+      fol.setMatrixAt(i, m4); stem.setMatrixAt(i, m4); fol.setColorAt(i, col.setRGB(0.8 + rnd() * 0.25, 0.85 + rnd() * 0.25, 0.7 + rnd() * 0.25));
+    });
+    for (const m of [fol, stem]) { m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+    st0.broadleaf = broad.length;
+  }
 }
 
 /* ---------- the seasons: broadleaf trees that blossom, leaf, turn and go bare; a post-and-rail fence; leaves on the wind ---------- */
