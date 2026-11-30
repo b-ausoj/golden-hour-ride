@@ -150,7 +150,7 @@ def ride_time(hts, a, top, watts):
     return T
 
 def build(c):
-    """c: the course. key, houses (the names of the iconic buildings to draw; no others are), latlon (the road as (lat, lon), ridden in order), start(line, hts, top) -> index, runout (m past
+    """c: the course. key, houses (the iconic buildings to draw, by name or as [OSM way id, name]; no others are), latlon (the road as (lat, lon), ridden in order), start(line, hts, top) -> index, runout (m past
     the top), bbox (lat0, lon0, lat1, lon1: where to look for bridges and surfaces), sounds(at, start, top), and what the
     ride reads as it is: name, sunAz, sunElev, snow, top, drive."""
     K = c['key']
@@ -166,10 +166,10 @@ def build(c):
 
     # ---- terrain extent: the route with a wide margin of mountains round it
     Es, Ns = [p[0] for p in line], [p[1] for p in line]
-    CELL, MARGIN = 10, c.get('margin', 3200)
+    CELL, MARGIN = c.get('cell', 10), c.get('margin', 3200)            # a long climb can take a coarser grid, so its ground loads as fast
     size = math.ceil((max(max(Es) - min(Es), max(Ns) - min(Ns)) + 2 * MARGIN) / 200) * 200
     cE, cN = round((min(Es) + max(Es)) / 2 / CELL) * CELL, round((min(Ns) + max(Ns)) / 2 / CELL) * CELL
-    cells = size // CELL
+    cells = int(size // CELL)
     (la0, lo0), (la1, lo1) = to_wgs(cE - size / 2 - 200, cN - size / 2 - 200), to_wgs(cE + size / 2 + 200, cN + size / 2 + 200)
     alti = Alti((round(lo0, 3), round(la0, 3), round(lo1, 3), round(la1, 3)))
     rb = c['bbox']
@@ -190,11 +190,15 @@ def build(c):
     miss = sum(h is None for h in hts)
     for k in range(len(hts)):
         if hts[k] is None: hts[k] = hts[k - 1] if k and hts[k - 1] is not None else next(h for h in hts if h is not None)
-    # on a bridge the terrain model gives the gully underneath: carry the road straight across instead
-    spans = []
-    for w in overpass('[out:json][timeout:120];way["highway"]["bridge"](%s);out geom;' % ','.join(map(str, c.get('bridge_bbox', rb))), f'{K}_bridges.json'):
-        g = [to_lv95(p['lat'], p['lon']) for p in w['geometry']]; spans += list(zip(g, g[1:]))
-    def on_bridge(k):
+    # on a bridge the terrain model gives the gully underneath, and in a tunnel the mountain above: carry the road straight through instead
+    def spans_of(ws):
+        out = []
+        for w in ws: g = [to_lv95(p['lat'], p['lon']) for p in w['geometry']]; out += list(zip(g, g[1:]))
+        return out
+    bb = ','.join(map(str, c.get('bridge_bbox', rb)))
+    bridges = spans_of(overpass('[out:json][timeout:120];way["highway"]["bridge"](%s);out geom;' % bb, f'{K}_bridges.json'))
+    tunnels = spans_of(overpass('[out:json][timeout:120];way["highway"]["tunnel"="yes"](%s);out geom;' % bb, f'{K}_tunnels.json'))
+    def on_span(k, spans):
         (E, N), a, b = line[k], line[max(0, k - 2)], line[min(len(line) - 1, k + 2)]
         for (x1, y1), (x2, y2) in spans:
             L = math.hypot(x2 - x1, y2 - y1)
@@ -204,16 +208,27 @@ def build(c):
                 dl = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
                 if abs(((b[0] - a[0]) * (x2 - x1) + (b[1] - a[1]) * (y2 - y1)) / dl / L) > 0.8: return True     # along our road, not one crossing it
         return False
-    flag = [on_bridge(k) for k in range(len(line))]
-    k, bridged = 0, 0
-    while k < len(line):
-        if not flag[k]: k += 1; continue
-        a = k
-        while k < len(line) and flag[k]: k += 1
-        a, b = max(0, a - 4), min(len(line) - 1, k + 3)
+    def runs(flag):
+        k, out = 0, []
+        while k < len(line):
+            if not flag[k]: k += 1; continue
+            a = k
+            while k < len(line) and flag[k]: k += 1
+            out.append((a, k - 1))
+        return out
+    bruns, truns = runs([on_span(k, bridges) for k in range(len(line))]), [r for r in runs([on_span(k, tunnels) for k in range(len(line))]) if (r[1] - r[0]) * STEP > 15]
+    for a, b in bruns + truns:
+        a, b = max(0, a - 4), min(len(line) - 1, b + 4)
         for j in range(a + 1, b): hts[j] = hts[a] + (hts[b] - hts[a]) * (j - a) / (b - a)
-        bridged += 1
-    print('bridges carried across:', bridged)
+    print('bridges carried across:', len(bruns), ' tunnels:', ', '.join('%.0f m' % ((b - a) * STEP) for a, b in truns) or 'none')
+    if c.get('despike'):                       # where the road crosses a cutting's lip or a portal the model can give a hump no road has: level it
+        W, bumps = 24, 0
+        bad = [abs(hts[k] - (hts[k - W] + hts[k + W]) / 2) > 5 if W <= k < len(hts) - W else False for k in range(len(hts))]
+        for a, b in runs(bad):
+            a, b = max(0, a - W), min(len(hts) - 1, b + W)
+            for j in range(a + 1, b): hts[j] = hts[a] + (hts[b] - hts[a]) * (j - a) / (b - a)
+            bumps += 1
+        print('humps levelled:', bumps)
     med = [sorted(hts[max(0, k - 4): k + 5])[len(hts[max(0, k - 4): k + 5]) // 2] for k in range(len(hts))]    # median over 22 m, then smooth over 35 m twice
     for _ in range(2): med = [sum(med[max(0, k - 7): k + 8]) / len(med[max(0, k - 7): k + 8]) for k in range(len(med))]
     hts = med
@@ -297,6 +312,7 @@ def build(c):
               'demMin': lo, 'demMax': hi, 'road': road, 'start': round(start * STEP), 'finish': round(top * STEP), 'look': 'alps', 'drive': 'right',
               'sunAz': c['sunAz'], 'sunElev': c['sunElev'], 'snow': [c['snow'][0] - ALT, c['snow'][1] - ALT], 'top': [c['top'], '%d m' % round(hts[top] + ALT)],
               'sounds': c['sounds'](at, start * STEP, top * STEP), 'surface': surface, **c.get('extra', {}),
+              **({'tunnels': [[round(a * STEP), round(b * STEP)] for a, b in truns if a < cut]} if truns else {}),
               'credit': 'Route © OpenStreetMap contributors. Heights: swisstopo swissALTI3D.',
               'dem': base64.b64encode(dem).decode()}
     open(f'assets/{K}.js', 'w').write(f'window.RIDE_COURSES = window.RIDE_COURSES || {{}};\nwindow.RIDE_COURSES.{K} = ' + json.dumps(course) + ';\n')
@@ -324,6 +340,7 @@ def osm_layers(c, size, cells, cE, cN, CELL, ALT, road, alti, box):
     ring = lambda geom: [local(p['lat'], p['lon']) for p in geom]
     polys = {'wood': ([], []), 'rock': ([], []), 'water': ([], []), 'ice': ([], [])}
     trees, lines, buildings, houses = [], [], [], []
+    want = {h if isinstance(h, str) else h[0]: h if isinstance(h, str) else h[1] for h in c.get('houses', ())}      # a name, or [OSM way id, name] for one mapped without
     def kind(t):
         if t.get('natural') == 'wood' or t.get('landuse') == 'forest': return 'wood'
         if t.get('natural') in ('scree', 'bare_rock'): return 'rock'
@@ -342,8 +359,9 @@ def osm_layers(c, size, cells, cE, cN, CELL, ALT, road, alti, box):
             elif t.get('building') and len(pts) >= 4:
                 x, z = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
                 buildings.append([round(x, 1), round(z, 1), round(max(math.dist(a, b) for a in pts for b in pts), 1)])
-                if t.get('name') in c.get('houses', ()) and inside(x, z, 40) and t.get('building') != 'roof' and t.get('layer', '0') == '0' and not over_road(pts, rxz):
-                    houses.append(house(pts, t))           # not a roof over the road (a gallery), and not one the road runs through
+                label = want.get(t.get('name')) or want.get(e['id'])
+                if label and inside(x, z, 40) and t.get('building') != 'roof' and t.get('layer', '0') == '0' and not over_road(pts, rxz):
+                    houses.append(house(pts, {**t, 'name': label}))           # not a roof over the road (a gallery), and not one the road runs through
             elif t.get('barrier'):
                 for (x1, z1), (x2, z2) in zip(pts, pts[1:]):
                     L = math.hypot(x2 - x1, z2 - z1); n = max(1, math.ceil(L / 6))

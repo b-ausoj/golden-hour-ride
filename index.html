@@ -132,7 +132,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="ctl">
   <button id="devbtn" aria-expanded="false" title="Connect your bike, and turn on voice control"><span class="dd" id="dd-trainer"></span><span class="dd" id="dd-voice"></span><span id="devlabel">Connect bike</span></button>
@@ -265,11 +265,11 @@ const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
 // Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
-// ?course=leckhampton, gotthard or furka: a real road. Its file can also set the sun, the look of the land, the side of
+// ?course=leckhampton, gotthard, furka or grimsel: a real road. Its file can also set the sun, the look of the land, the side of
 // the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
-const COURSE = (c => ['leckhampton', 'gotthard', 'furka'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
-const DATA = 6;          // bump when the course files change, so browsers don't reuse an old copy
+const DATA = 7;          // bump when the course files change, so browsers don't reuse an old copy
 const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
 // What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
 const courseExtras = courseFiles && courseFiles[0].then(() => {
@@ -426,7 +426,7 @@ const SCENERY = new URLSearchParams(location.search).get('scenery');
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
   const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -610,6 +610,14 @@ function nearRoad(x, z) {
   return near;
 }
 
+// Tunnels (a pass's course lists them, in metres along the road). Over one the ground keeps the mountain's own shape, and a
+// lined tube carries the road through it, standing a little way out of the hillside at each end, as a portal does.
+const TUBE = { w: 5.0, wall: 4.6, vault: 2.5, ext: 12 };      // half its width, the height of its walls, the rise of its vault, how far it stands out (m)
+const TUN = real && real.tunnels ? real.tunnels.map(([a, b]) => [Math.round(a / LEN * N), Math.round(b / LEN * N)]) : [];
+const TUN_EXT = Math.round(TUBE.ext / (LEN / N));
+const inTun = (i, pad = 0) => TUN.some(([a, b]) => i >= a - pad && i <= b + pad);
+const inTube = (x, y, z) => { if (!TUN.length) return false; const n = nearRoad(x, z); return !!n && n.d < TUBE.w + 0.8 && inTun(n.i, TUN_EXT) && y < n.y + TUBE.wall + TUBE.vault + 1; };
+
 /* ---------- open country (four seasons) ---------- */
 const OPEN = SEASON ? [[0.12, 0.21, 'lake'], [0.31, 0.42, 'wheat'], [0.51, 0.60, 'meadow'], [0.70, 0.81, 'tree'], [0.90, 1.0, 'rape']] : [];
 const openAt = fr => OPEN.find(o => fr >= o[0] && fr < o[1]);
@@ -686,6 +694,7 @@ function terrainH(x, z) {
   let b = baseH(x, z); const n = nearRoad(x, z);
   if (PEAKS && (!n || n.d > 8)) { const l = lakeAt(x, z); if (l) b = Math.min(b, l.y - 1.6); }      // the lake bed lies under its water
   if (!n) return SEASON ? shapeOpen(x, z, b, 99) : b;
+  if (TUN.length && inTun(n.i)) return b;
   const k = real ? smooth(6, 34, n.d) : ALPINE ? smooth(6.5, 30, n.d) : smooth(9, 62, n.d);     // a real hillside keeps its shape closer to the road
   let h = (n.y - 0.6) * (1 - k) + b * k;
   if (SEASON) h = shapeOpen(x, z, h, n.d);
@@ -723,6 +732,7 @@ function meshH(x, z) {
   for (let pass = 0; pass < 5; pass++) {
     let moved = 0;
     for (let i = 0; i < N; i++) for (let o = -4.2; o <= 4.21; o += 0.7) {
+      if (TUN.length && inTun(i, 2)) break;                                                          // through a tunnel the mountain stays
       const x = P[i].x + R[i].x * o, z = P[i].z + R[i].z * o, a = Math.abs(o), nr = nearRoad(x, z);
       if (!nr || Math.min(Math.abs(nr.i - i), N - Math.abs(nr.i - i)) > 8) continue;
       const over = meshH(x, z) - (P[i].y - (a > 3.5 ? 0.72 * (a - 3.5) / 3.3 : 0) - 0.06);       // the road, and the verge falling away from it
@@ -903,6 +913,42 @@ if (SEASON) { const prev = terrainMat.onBeforeCompile;      // wheat: soil, gree
   }; }
 seasTint(terrainMat); litterize(terrainMat, 'terrain'); snowify(terrainMat, 'ground');
 // The ground in tiles that share its vertices, so a tile out of sight, or beyond the reach of the shadows, is not drawn.
+// The tunnels in GLSL: whether a point is inside a tube (x), how deep inside, from its mouths (y), and how far along it (z);
+// tunnelLight gives the light there: dim, with a pool under each lamp. The ground is cut away wherever it reaches into a tube.
+const TUNNEL_GLSL = !TUN.length ? '' : (() => {
+  const f = v => v.toFixed(2), segs = [], ys = [], parts = [];
+  for (const [a0, b0] of TUN) {
+    const a = Math.max(0, a0 - TUN_EXT), b = Math.min(N - 1, b0 + TUN_EXT), k0 = segs.length; let len = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+    for (let i = a; i < b; i += 4) {
+      const j = Math.min(b, i + 4), d = P[i].distanceTo(P[j]);
+      segs.push([P[i].x, P[i].z, P[j].x, P[j].z]); ys.push([P[i].y, P[j].y, len, len + d]); len += d;
+      x0 = Math.min(x0, P[i].x, P[j].x); x1 = Math.max(x1, P[i].x, P[j].x); z0 = Math.min(z0, P[i].z, P[j].z); z1 = Math.max(z1, P[i].z, P[j].z);
+    }
+    const m = TUBE.w + 1;
+    parts.push(`if (p.x > ${f(x0 - m)} && p.x < ${f(x1 + m)} && p.z > ${f(z0 - m)} && p.z < ${f(z1 + m)}) for (int k = ${k0}; k < ${segs.length}; k++) tubeSeg(p, k, ${f(len)}, r);`);
+  }
+  return `
+    const vec4 TUNS[${segs.length}] = vec4[](${segs.map(q => `vec4(${q.map(f)})`).join(', ')});
+    const vec4 TUNY[${ys.length}] = vec4[](${ys.map(q => `vec4(${q.map(f)})`).join(', ')});
+    void tubeSeg(vec3 p, int k, float len, inout vec3 r) {
+      vec4 sg = TUNS[k]; vec2 d = sg.zw - sg.xy; float h = clamp(dot(p.xz - sg.xy, d) / max(dot(d, d), 1e-4), 0., 1.), l = length(p.xz - sg.xy - d * h);
+      if (l > ${f(TUBE.w + 0.25)}) return;
+      vec4 yy = TUNY[k]; float y = mix(yy.x, yy.y, h), s = mix(yy.z, yy.w, h);
+      if (p.y < y - 0.3 || p.y > y + ${f(TUBE.wall)} + ${f(TUBE.vault)} * sqrt(max(0., 1. - l * l / ${f(TUBE.w * TUBE.w)})) + 0.25) return;
+      r = vec3(1., max(r.y, smoothstep(${f(TUBE.ext)}, ${f(TUBE.ext + 30)}, min(s, len - s))), s);
+    }
+    vec3 tunnelAt(vec3 p) { vec3 r = vec3(0.); ${parts.join('\n')} return r; }
+    vec3 tunnelLight(vec3 p) {
+      vec3 t = tunnelAt(p); if (t.x < 0.5) return vec3(1.);
+      float g = pow(0.5 + 0.5 * cos(t.z * 6.2832 / 14.), 3.);
+      return mix(vec3(1.), vec3(0.1, 0.1, 0.11) + vec3(1., 0.86, 0.66) * 0.75 * g, t.y);
+    }
+  `;
+})();
+if (TUN.length) { const prev = terrainMat.onBeforeCompile;
+  terrainMat.onBeforeCompile = (sh, r) => { prev(sh, r);
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', TUNNEL_GLSL + '\nvoid main() {').replace('#include <clipping_planes_fragment>', 'if (tunnelAt(vTP).x > 0.5) discard;\n#include <clipping_planes_fragment>'); };
+}
 const terrain = new THREE.Group();
 {
   const TT = 8;
@@ -1105,10 +1151,65 @@ function roadFx(s) {      // rain rings: each small cell of road gets a ripple t
       normal = normalize(normal + (viewMatrix * vec4(rp.x, 0., rp.y, 0.)).xyz * 0.5 * uRain * smoothstep(40., 8., length(vViewPosition)));
     }`).replace('#include <tonemapping_fragment>', `{ vec3 c = gl_FragColor.rgb; float bl = clamp((c.b - max(c.r, c.g)) / max(c.b, 1e-4) * 4., 0., 1.);   // tarmac in shade picks up the blue of the sky: pull it back to grey
       gl_FragColor.rgb = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(1.0, 1.0, 1.06), bl * uRoadGrey); }
-    #include <tonemapping_fragment>`);
+    #include <tonemapping_fragment>`).replace('void main() {', TUNNEL_GLSL + '\nvoid main() {');
+  if (TUN.length) s.fragmentShader = s.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb *= tunnelLight(vWp);\n#include <tonemapping_fragment>');
 }
 road.material.onBeforeCompile = roadFx;
 const roads = [road.material];        // every road surface, for the weather to wet
+
+// The tunnels' tubes: a raised walk each side, walls painted pale to head height, a vault of sprayed concrete with a lamp
+// every 14 m along its crown, and a portal at each end where the tube stands out of the hillside.
+if (TUN.length) {
+  const W = TUBE.w, WL = TUBE.wall, VA = TUBE.vault, prof = [[-3.45, -0.05, 0.5], [-3.45, 0.2, 0.5], [-W, 0.2, 0.5], [-W, 0.2, 0.9], [-W, 3.0, 0.9], [-W, 3.0, 0.42]];
+  for (let k = 0; k <= 14; k++) { const t = Math.PI * (1 - k / 14); prof.push([W * Math.cos(t), WL + VA * Math.sin(t), 0.36]); }
+  prof.splice(6, 0, [-W, WL, 0.42]); prof.push([W, 3.0, 0.42], [W, 3.0, 0.9], [W, 0.2, 0.9], [W, 0.2, 0.5], [3.45, 0.2, 0.5], [3.45, -0.05, 0.5]);
+  const [cc, cg] = canvas2d(256, 256);          // sprayed concrete, 4 m to the tile
+  cg.fillStyle = '#8d8a84'; cg.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 2600; i++) { const l = 110 + (rnd() - 0.5) * 70 | 0; cg.fillStyle = `rgba(${l},${l - 3},${l - 8},0.35)`; cg.beginPath(); cg.arc(rnd() * 256, rnd() * 256, 1 + rnd() * 6, 0, 7); cg.fill(); }
+  for (let i = 0; i < 40; i++) { cg.fillStyle = `rgba(40,36,32,${0.05 + rnd() * 0.08})`; cg.fillRect(rnd() * 256, 0, 2 + rnd() * 10, 256); }      // seepage and soot
+  const ct = new THREE.CanvasTexture(cc); ct.wrapS = ct.wrapT = THREE.RepeatWrapping; ct.repeat.set(0.25, 0.25); ct.colorSpace = THREE.SRGBColorSpace; ct.anisotropy = MAX_ANISO;
+  const tubeMat = new THREE.MeshStandardMaterial({ map: ct, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+  tubeMat.onBeforeCompile = sh => {
+    sh.vertexShader = 'varying vec3 vWp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
+    sh.fragmentShader = 'varying vec3 vWp;\n' + TUNNEL_GLSL + sh.fragmentShader.replace('#include <tonemapping_fragment>', 'if (gl_FrontFacing) gl_FragColor.rgb *= tunnelLight(vWp);\n#include <tonemapping_fragment>');
+  };
+  const pos = [], uv = [], colr = [], idx = [], lamps = [], portal = [];
+  const at3 = (i, lat, h) => new V3(P[i].x + R[i].x * lat, P[i].y + h, P[i].z + R[i].z * lat);
+  for (const [a0, b0] of TUN) {
+    const a = Math.max(0, a0 - TUN_EXT), b = Math.min(N - 1, b0 + TUN_EXT), rings = [];
+    for (let i = a; i < b; i += 2) rings.push(i); rings.push(b);
+    let sAlong = 0;
+    rings.forEach((i, r) => {
+      if (r) sAlong += P[i].distanceTo(P[rings[r - 1]]);
+      let u = 0;
+      prof.forEach(([lat, h, c], k) => {
+        if (k) u += Math.hypot(lat - prof[k - 1][0], h - prof[k - 1][1]);
+        const v = at3(i, lat, h); pos.push(v.x, v.y, v.z); uv.push(u, sAlong); colr.push(c, c * 0.99, c * 0.96);
+      });
+      if (r) { const n = prof.length, o0 = (pos.length / 3) - 2 * n, o1 = o0 + n; for (let k = 0; k < n - 1; k++) idx.push(o0 + k, o1 + k, o0 + k + 1, o1 + k, o1 + k + 1, o0 + k + 1); }
+    });
+    for (let s = 14 * Math.ceil(TUBE.ext / 14); s < sAlong - TUBE.ext; s += 14) {       // the lamps, along the crown where the light's pools are
+      let acc = 0, r = 1; while (r < rings.length - 1 && acc + P[rings[r]].distanceTo(P[rings[r - 1]]) < s) { acc += P[rings[r]].distanceTo(P[rings[r - 1]]); r++; }
+      lamps.push(rings[r - 1]);
+    }
+    portal.push([a, 1], [b, -1]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(colr, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const tube = new THREE.Mesh(g, tubeMat); tube.receiveShadow = true; tube.castShadow = true; scene.add(tube);
+  const lampG = mergeGeometries(lamps.map(i => new THREE.BoxGeometry(0.5, 0.12, 1.2).applyMatrix4(new THREE.Matrix4().makeRotationY(Math.atan2(T[i].x, T[i].z))).translate(P[i].x, P[i].y + WL + VA - 0.12, P[i].z)));
+  if (lampG) scene.add(new THREE.Mesh(lampG, new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.7, 2.0) })));
+  // the portals: a concrete face round the tube's mouth, a little proud of the hillside
+  const sh = new THREE.Shape([[-W - 1.6, -1.5], [W + 1.6, -1.5], [W + 1.6, WL + VA + 1.4], [-W - 1.6, WL + VA + 1.4]].map(([x, y]) => new THREE.Vector2(x, y)));
+  const hole = new THREE.Path(); hole.moveTo(-W, -1.5); hole.lineTo(-W, WL); for (let k = 0; k <= 16; k++) { const t = Math.PI * (1 - k / 16); hole.lineTo(W * Math.cos(t), WL + VA * Math.sin(t)); } hole.lineTo(W, -1.5); sh.holes.push(hole);
+  const face = new THREE.ExtrudeGeometry(sh, { depth: 0.6, bevelEnabled: false });
+  const pm = new THREE.MeshStandardMaterial({ color: 0xb9b5ac, roughness: 0.9, map: ct });
+  for (const [i, dir] of portal) {
+    const m = new THREE.Mesh(face, pm), t = T[i];
+    m.position.copy(P[i]); m.rotation.y = Math.atan2(t.x, t.z) + (dir > 0 ? Math.PI : 0); m.castShadow = m.receiveShadow = true; scene.add(m);
+  }
+}
 
 // Granite setts. The scan's dark, mixed stones are recoloured to the pale grey Gotthard granite, and its dark joints are
 // filled with grit, as on the Tremola; only the deepest cracks stay dark.
@@ -1261,6 +1362,7 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
         sc.set(h * (0.9 + rnd() * 0.5), h, h * (0.9 + rnd() * 0.5)); if (onRoad || rnd() > turf * 1.4) sc.setScalar(0);
       } else if (ALPINE) col.setHSL(0.14 + rnd() * 0.07, 0.2 + rnd() * 0.22, 0.5 + rnd() * 0.25);
       else col.setHSL(0.19 + rnd() * 0.07, 0.25 + rnd() * 0.25, 0.5 + rnd() * 0.25);
+      if (inTube(x, y, z)) sc.setScalar(0);
       mesh.setMatrixAt(k, m4.compose(ps, q, sc));
       mesh.setColorAt(k, col);
     }
@@ -2387,7 +2489,7 @@ if (real && real.osm.buildings.length) {
   for (const m of [walls, pitched, flat]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
   }
 
-  // The Furka's historic hotels, each modelled from photographs of it on its mapped footprint: every wall painted whole, with its own windows,
+  // A pass's historic hotels, each modelled from photographs of it on its mapped footprint: every wall painted whole, with its own windows,
   // shutters, stonework and lettering, under its own roof (mansard, hipped or gabled) with dormers, chimneys and balconies. The frame is the
   // footprint's: u along its long side, v across it, y up from the ground at its middle.
   const LANDMARKS = {}, DS = THREE.DoubleSide;
@@ -2494,14 +2596,17 @@ if (real && real.osm.buildings.length) {
       return new THREE.MeshStandardMaterial({ map: t, alphaTest: 0.5, transparent: false, roughness: 0.5, metalness: 0.4, side: DS });
     })();
     const plain = new Map(), mat = (hex, rough = 0.9) => plain.get(hex + rough) || plain.set(hex + rough, new THREE.MeshStandardMaterial({ color: hex, roughness: rough, side: DS })).get(hex + rough);
-    const V = (u, y, v) => new V3(u, y, v);
+    let SW = false;                                           // build with u and v swapped: a roof whose ridge runs across the footprint
+    const V = (u, y, v) => SW ? new V3(v, y, u) : new V3(u, y, v);
+    const across = f => { SW = true; f(); SW = false; };
 
-    // a flat convex polygon; its texture laid by the metre from its first edge unless uvs are given
+    // a flat polygon (a stepped gable's outline too); its texture laid by the metre from its first edge unless uvs are given
     const poly = (pts, uvs) => {
-      const e1 = pts[1].clone().sub(pts[0]), n = new V3().crossVectors(e1, pts[2].clone().sub(pts[0])).normalize(); e1.normalize();
-      const e2 = new V3().crossVectors(n, e1), pos = [], nor = [], uv = [];
-      for (let i = 1; i < pts.length - 1; i++) for (const j of [0, i, i + 1]) {
-        const p = pts[j], d = p.clone().sub(pts[0]); pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(...(uvs ? uvs[j] : [d.dot(e1), d.dot(e2)]));
+      const n = new V3(); for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; n.x += (a.y - b.y) * (a.z + b.z); n.y += (a.z - b.z) * (a.x + b.x); n.z += (a.x - b.x) * (a.y + b.y); }
+      n.normalize(); const e1 = pts[1].clone().sub(pts[0]).normalize(), e2 = new V3().crossVectors(n, e1), pos = [], nor = [], uv = [];
+      const flat = pts.map(p => { const d = p.clone().sub(pts[0]); return new THREE.Vector2(d.dot(e1), d.dot(e2)); });
+      for (const tri of THREE.ShapeUtils.triangulateShape(flat, [])) for (const j of tri) {
+        const p = pts[j]; pos.push(p.x, p.y, p.z); nor.push(n.x, n.y, n.z); uv.push(...(uvs ? uvs[j] : [flat[j].x, flat[j].y]));
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       return g;
@@ -2510,15 +2615,25 @@ if (real && real.osm.buildings.length) {
     const add = (m, g) => { g = g.index ? g.toNonIndexed() : g; (parts.get(m) || parts.set(m, []).get(m)).push(g); };
     const box = (m, u0, u1, v0, v1, y0, y1) => add(m, new THREE.BoxGeometry(u1 - u0, y1 - y0, v1 - v0).translate((u0 + u1) / 2, (y0 + y1) / 2, (v0 + v1) / 2));
     // a wall from a to b ([u, v], its left and right ends as seen from outside), from the foundations up to top, with a gable's peak if asked
+    // (peak: a gable's height, or the outline of a stepped one as [[s, y]...] from its right end to its left)
     const wall = (a, b, top, paint, peak = 0) => {
-      const du = b[0] - a[0], dv = b[1] - a[1], L = Math.hypot(du, dv), bot = B.bot, H = top + peak - bot;
-      const t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => top + peak - y, n: [-dv / L, du / L] }));
-      const P = (s, y) => V(a[0] + du * s / L, y, a[1] + dv * s / L), prof = peak ? [[0, bot], [L, bot], [L, top], [L / 2, top + peak], [0, top]] : [[0, bot], [L, bot], [L, top], [0, top]];
+      const du = b[0] - a[0], dv = b[1] - a[1], L = Math.hypot(du, dv), bot = B.bot, crown = Array.isArray(peak) ? peak : peak ? [[L, top], [L / 2, top + peak], [0, top]] : [[L, top], [0, top]];
+      const hi = Math.max(...crown.map(c => c[1])), H = hi - bot;
+      const t = faceTex(L, H, g => paint(g, { L, H, top, bot, Y: y => hi - y, n: [-dv / L, du / L] }));
+      const P = (s, y) => new V3(a[0] + du * s / L, y, a[1] + dv * s / L), prof = [[0, bot], [L, bot], ...crown];
       add(faceMat(t), poly(prof.map(([s, y]) => P(s, y)), prof.map(([s, y]) => [s / L, (y - bot) / H])));
     };
     const box4 = (u0, u1, v0, v1, top, paint, skip = [], peaks = {}) => {
       const F = { '-v': [[u1, v0], [u0, v0]], '-u': [[u0, v0], [u0, v1]], '+v': [[u0, v1], [u1, v1]], '+u': [[u1, v1], [u1, v0]] };
-      for (const k in F) if (!skip.includes(k)) wall(F[k][0], F[k][1], top, (g, f) => paint(g, { ...f, side: k }), peaks[k] || 0);
+      for (const k in F) if (!skip.includes(k)) wall(F[k][0], F[k][1], top, (g, f) => paint(g, { ...f, side: k }), typeof peaks[k] === 'function' ? peaks[k](Math.hypot(F[k][1][0] - F[k][0][0], F[k][1][1] - F[k][0][1])) : peaks[k] || 0);
+    };
+    // a stepped gable's crown, k steps each side up to the roof's ridge (rise above the eaves) and a little above the roof
+    const steps = (top, rise, k) => L => {
+      const w = L / (2 * k + 1), y = i => top + rise * (i + 1) * 2 / (2 * k + 1) + 0.35, out = [[L, top]];
+      for (let i = 0; i < k; i++) out.push([L - i * w, y(i)], [L - (i + 1) * w, y(i)]);
+      out.push([L - k * w, top + rise + 0.6], [k * w, top + rise + 0.6]);
+      for (let i = k - 1; i >= 0; i--) out.push([(i + 1) * w, y(i)], [i * w, y(i)]);
+      return [...out, [0, top]];
     };
     // a curved wall along pts (left to right as seen from outside), painted as one
     const strip = (pts, top, paint) => {
@@ -2722,6 +2837,106 @@ if (real && real.osm.buildings.length) {
       for (const u of [-9.6, -3.4]) dormer(df, mat(white), darkTin, u, -7.0, 0, -1, WT + 0.6, 3.0, 2.0, 3, 0.9);
     };
     LANDMARKS['Hotel Furkablick'].door = [-6, -8.5];
+
+    const GRANITE = ['#8d877c', '#9a9387', '#7e796f', '#a39c8f', '#857c70', '#958f86', '#76716a'];
+    const flatRoof = (u0, u1, v0, v1, y, m = gravel, lip = mat('#8a8780')) => { box(lip, u0 - 0.15, u1 + 0.15, v0 - 0.15, v1 + 0.15, y - 0.1, y + 0.3); box(m, u0 + 0.3, u1 - 0.3, v0 + 0.3, v1 - 0.3, y + 0.3, y + 0.34); };
+    const railing = (u0, u1, v0, v1, y, h = 1.0) => { for (const f of [[V(u0, y, v0), V(u1, y, v0)], [V(u1, y, v0), V(u1, y, v1)], [V(u1, y, v1), V(u0, y, v1)], [V(u0, y, v1), V(u0, y, v0)]]) { const L = f[0].distanceTo(f[1]); add(iron, poly([f[0], f[1], f[1].clone().setY(y + h), f[0].clone().setY(y + h)], [[0, 0], [L, 0], [L, 1], [0, 1]])); } };
+
+    LANDMARKS['Grimsel Hospiz'] = () => {     // 1932, on its rock above the lake: granite, red shutters, stepped gables and two round towers, its name across the front
+      const TOP = 15.6, U0 = -9.5, U1 = 13, V0 = -12, V1 = 6, RISE = 9, rows = [0.9, 4.0, 7.1, 10.2, 13.3];
+      const ws = { frame: '#e9e5dc', shutters: 'board', sc: '#b0281f', sill: '#c9c3b6', sw: 0.12, surround: '#b3ab9c' };
+      box4(U0, U1, V0, V1, TOP, (g, f) => {
+        ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.95, 0.46); eaves(g, f, 0.8, 0.25);
+        const front = f.side === '-v', end = f.side[1] === 'u', cols = spaced(f.L, 2.6);
+        for (const r of end ? [...rows, 16.6, 19.6] : rows) for (const c of cols) {
+          if (r > TOP && Math.abs(c - f.L / 2) > (f.L / 2) * (1 - (r + 1.6 - TOP) / RISE) - 0.9) continue;      // up in the gable, only where it is wide enough
+          if (front && r === 10.2 && Math.abs(c - f.L / 2) < 5.5) continue;                                       // the name takes this row
+          win(g, c, f.Y(r + 1.5), 1.0, 1.5, { ...ws, curtain: rnd() < 0.5 });
+        }
+        if (front) { text(g, 'HOTEL', f.L / 2, f.Y(11.75), 0.62, '#2b2622', { spacing: 0.1 }); text(g, 'GRIMSEL HOSPIZ', f.L / 2, f.Y(10.75), 0.72, '#2b2622', { spacing: 0.06 }); }
+      }, [], { '-u': steps(TOP, RISE, 4), '+u': steps(TOP, RISE, 4) });
+      gable(slate, U0 + 0.3, U1 - 0.3, V0, V1, TOP, RISE, 0.4, 0, 0);
+      const df = dormerFront(1.1, 1.5, (g, f) => { rect(g, '#3b4046', 0, 0, f.L, f.H); win(g, f.L / 2, 0.2, 0.8, 1.15, { frame: '#e9e5dc' }); });
+      for (const c of spaced(U1 - U0 - 3, 2.6)) for (const sd of [-1, 1]) dormer(df, mat('#3b4046', 0.7), slate, U0 + 1.5 + c, sd < 0 ? V0 + 1.3 : V1 - 1.3, 0, sd, TOP + 1.3, 1.1, 1.5, 2.5);
+      for (const [u, v] of [[-3, -1.5], [9, 2]]) chimney(mat('#8f897e'), u, v, 0.9, 0.9, TOP + RISE - 2, TOP + RISE + 1.4);
+      for (const [cu, cv] of [[U0 + 0.4, V0 + 0.4], [U1 - 0.4, V0 + 0.4]]) {      // the round towers on the front corners, under cones of slate
+        const r = 2.5, TT = 12.5, pts = []; for (let i = 32; i >= 0; i--) { const a = i / 32 * Math.PI * 2; pts.push([cu + r * Math.cos(a), cv + r * Math.sin(a)]); }
+        strip(pts, TT, (g, f) => { ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.8, 0.46); for (const r of rows.slice(0, 4)) for (const c of spaced(f.L, 4)) win(g, c, f.Y(r + 1.3), 0.7, 1.3, { ...ws, shutters: null, sw: 0.1 }); });
+        const cone = new THREE.ConeGeometry(r + 0.35, 4.6, 24, 1, true).translate(cu, TT + 2.3, cv), uvc = cone.attributes.uv; for (let i = 0; i < uvc.count; i++) uvc.setXY(i, uvc.getX(i) * 2 * Math.PI * r, uvc.getY(i) * 5.2);
+        add(slate, cone);
+      }
+      // the annex behind, flat-roofed, and the low restaurant wing with the terrace on its roof
+      box4(-50, U0, 0, 13, 10.2, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#c4c0b8'); for (const r of [0.9, 4.0, 7.1]) for (const c of spaced(f.L, 2.4)) win(g, c, f.Y(r + 1.4), 1.3, 1.4, { frame: '#d8d5ce', bars: [] }); }, ['+u']);
+      flatRoof(-50, U0, 0, 13, 10.2);
+      box4(U1, 50, -14, 3, 4.2, (g, f) => { ashlar(g, 0, 0, f.L, f.H, '#8f897e', 0.95, 0.46); for (const c of spaced(f.L, 3.0)) win(g, c, f.Y(3.3), 2.0, 2.3, { frame: '#3a3a3a', bars: [] }); }, ['-u']);
+      flatRoof(U1, 50, -14, 3, 4.2, mat('#9a948a')); railing(U1, 50, -14, 3, 4.55);
+    };
+    LANDMARKS['Grimsel Hospiz'].door = [2, -14];
+
+    LANDMARKS['Handegg'] = () => {     // the Hotel Handeck: sand-coloured plaster, white shutters, carved gables and balconies, a glass veranda
+      const SAND = '#ccb796', ws = { frame: '#f1efe9', shutters: 'board', sc: '#f2efe8', sill: '#e6e1d6' };
+      const paint = rows => (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, SAND); rect(g, '#8f877a', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 1.4, 0.35);
+        const top = f.H + f.bot;
+        for (const r of rows) for (const c of spaced(f.L, 2.7)) if (r + 1.5 < f.top - 0.3 || Math.abs(c - f.L / 2) < f.L / 2 - (r + 1.6 - f.top) * 1.9) win(g, c, f.Y(r + 1.5), 1.05, 1.5, { ...ws, curtain: rnd() < 0.5 });
+        if (f.side === '+v') text(g, 'HOTEL HANDECK', f.L / 2, f.Y(3.55), 0.55, '#3c3a37', { spacing: 0.08 });
+      };
+      const BROWN = mat('#3d2c22', 0.8), roof = tiled(2, seams('#4a3b33', 0.33), { rough: 0.7 });
+      box4(-12.9, 11, -2, 13.5, 12.6, paint([0.9, 4.0, 7.1, 10.2, 13.3]), [], { '-u': 6.2, '+u': 6.2 });
+      gable(roof, -12.9, 11, -2, 13.5, 12.6, 6.2, 1.0, 0.9, 0.9, BROWN);
+      box4(2, 18.3, -13.7, -2, 9.5, paint([0.9, 4.0, 7.1, 10.2]), ['+v'], { '-v': 5.8 });
+      across(() => gable(roof, -13.7, -1.5, 2, 18.3, 9.5, 5.8, 1.0, 0.9, 0, BROWN));
+      for (const [u, r] of [[-6, 7.1], [0, 7.1], [6, 7.1], [-3, 4.0], [3, 4.0]]) balcony(mat('#efece5'), u, 13.5, 0, 1, r - 0.1, 2.0, 0.9);
+      box4(-19, -12.9, 0.4, 6.2, 3.4, (g, f) => { rect(g, '#e9e6df', 0, 0, f.L, f.H); for (const c of spaced(f.L, 1.6)) win(g, c, f.Y(3.0), 1.3, 2.6, { frame: '#e9e6df', bars: [] }); }, ['+u']);
+      flatRoof(-19, -12.9, 0.4, 6.2, 3.4, mat('#d7d3cb'));
+    };
+
+    LANDMARKS['Hotel Grimselpasshöhe'] = () => {     // at the top by the Totensee: pale grey plaster under a grey metal roof with a long dormer, its ground floor boarded up
+      const TOP = 11.6, U0 = -2, U1 = 8, V0 = -10, V1 = 10, grey = tiled(2, seams('#8d9194', 0.5), { rough: 0.55, metal: 0.1 });
+      const ws = { frame: '#5c6064', shutters: 'board', sc: '#7d8185', sill: '#c9c9c4' };
+      box4(U0, U1, V0, V1, TOP, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#e3e3df', 0.01); eaves(g, f, 1.0, 0.3);
+        for (const c of spaced(f.L, 2.8)) {
+          for (const r of [3.9, 6.9, 9.9, 12.9]) if (r + 1.4 < TOP - 0.3 || Math.abs(c - f.L / 2) < f.L / 2 - (r + 1.6 - TOP) * 1.6) win(g, c, f.Y(r + 1.4), 1.0, 1.4, { ...ws, shutters: null });
+          rect(g, '#6e5a44', c - 1.2, f.Y(3.0), 2.4, 2.6); for (let x = c - 1.2; x < c + 1.2; x += 0.2) rect(g, 'rgba(0,0,0,0.25)', x, f.Y(3.0), 0.02, 2.6);       // boarded up
+        }
+        if (f.side === '+u') { rect(g, '#f4f3ef', f.L / 2 - 5.2, f.Y(3.75), 10.4, 0.75); rect(g, '#e8b818', f.L / 2 - 5.05, f.Y(3.68), 0.6, 0.6); text(g, 'HOTEL GRIMSEL PASSHÖHE', f.L / 2 + 0.4, f.Y(3.5), 0.5, '#2b2b2b', { font: 'Arial, Helvetica, sans-serif', spacing: 0.04 }); }
+      }, [], { '-v': 5.5, '+v': 5.5 });
+      across(() => gable(grey, V0, V1, U0, U1, TOP, 5.5, 0.7, 0.5, 0.5, mat('#d8d8d4')));
+      const df = dormerFront(8, 1.7, (g, f) => { rect(g, '#e3e3df', 0, 0, f.L, f.H); for (const c of spaced(f.L, 2)) win(g, c, 0.2, 0.9, 1.2, { ...ws, shutters: null }); });
+      dormer(df, mat('#e3e3df'), grey, U1 - 1.0, 0, 1, 0, TOP + 1.2, 8, 1.7, 3, 0.15);
+      box4(-10.5, U0, -10, 3.7, 6.4, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#dcdcd8'); for (const r of [0.9, 3.9]) for (const c of spaced(f.L, 2.8)) win(g, c, f.Y(r + 1.4), 1.0, 1.4, { ...ws, shutters: null }); }, ['+u']);
+      flatRoof(-10.5, U0, -10, 3.7, 6.4);
+    };
+    LANDMARKS['Hotel Grimselpasshöhe'].door = [10, 0];
+
+    LANDMARKS['Hotel Alpenrösli'] = () => {     // a dark timber chalet on a stone ground floor, geraniums at its windows
+      const WOOD = '#5b3b26', ws = { frame: '#efe9dc', shutters: 'board', sc: '#7a2a1c', box: true };
+      const paint = (g, f) => {
+        for (let x = 0; x < f.L; x += 0.18) rect(g, tone(WOOD, R(0.8, 1.15)), x, 0, 0.18, f.H);
+        for (let x = 0; x < f.L; x += 0.18) rect(g, 'rgba(0,0,0,0.35)', x, 0, 0.02, f.H);
+        rubble(g, 0, f.Y(2.9), f.L, f.H, GRANITE, '#a7a194');
+        for (const r of [0.9, 3.9]) for (const c of spaced(f.L, 2.6)) win(g, c, f.Y(r + 1.3), 1.0, 1.3, { ...ws, box: r > 3 });
+        if (f.side === '-v') text(g, 'ALPENRÖSLI', f.L / 2, f.Y(3.35), 0.5, '#f0e6cf', { spacing: 0.1 });
+      };
+      const roof = tiled(2, seams('#5d6266', 0.45), { rough: 0.6, metal: 0.2 });
+      box4(-23, 4, -4.7, 8.2, 6.2, paint, [], { '-u': 3.4, '+u': 3.4 }); gable(roof, -23, 4, -4.7, 8.2, 6.2, 3.4, 1.2, 1.0, 0.3, mat('#3d2a1c'));
+      box4(4, 23, 1.9, 10.7, 6.2, paint, ['-u'], { '+u': 2.6 }); gable(roof, 4, 23, 1.9, 10.7, 6.2, 2.6, 1.2, 0, 1.0, mat('#3d2a1c'));
+      box4(4.3, 15, -10.7, 1.9, 3.2, (g, f) => { rubble(g, 0, 0, f.L, f.H, GRANITE, '#a7a194'); for (const c of spaced(f.L, 2.2)) win(g, c, f.Y(2.6), 1.6, 1.8, { frame: '#e9e6df', bars: [] }); }, ['+v']);
+      flatRoof(4.3, 15, -10.7, 1.9, 3.2, mat('#8a8278')); railing(4.3, 15, -10.7, 1.9, 3.55);
+    };
+    LANDMARKS['Hotel Alpenrösli'].door = [0, -6];
+
+    LANDMARKS['Hôtel Grimselblick'] = () => {     // a white hotel over the lake on the Valais side, green shutters and a dark hipped roof
+      const ws = { frame: '#f1efe9', shutters: 'louver', sc: '#3f6a45' };
+      box4(-13, 13, -9.1, 6.3, 9.4, (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#ecebe6'); rect(g, '#9c978e', 0, f.Y(0.6), f.L, f.H); eaves(g, f, 1.0, 0.3);
+        for (const r of [0.9, 3.9, 6.9]) for (const c of spaced(f.L, 2.7)) win(g, c, f.Y(r + 1.45), 1.05, 1.45, { ...ws, curtain: rnd() < 0.4 });
+        if (f.side === '-v') text(g, 'HOTEL GRIMSELBLICK', f.L / 2, f.Y(3.4), 0.5, '#3a3a38', { spacing: 0.06 });
+      });
+      hip(slate, -13, 13, -9.1, 6.3, 9.4, 4.0, 0.7, mat('#e6e3dc'));
+    };
+    LANDMARKS['Hôtel Grimselblick'].door = [0, -10];
 
     for (const h of real.osm.houses) {
       const model = LANDMARKS[h[8]]; if (!model) continue;
