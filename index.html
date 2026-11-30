@@ -1516,25 +1516,42 @@ if (real && !PEAKS) {
   st0.spots = stamps.map(s => [Math.round(s.x), Math.round(s.z), s.amt]);
 }
 
-/* ---------- alp farms (the Alps, summer): where a meadow is open and gentle, a herd at pasture ----------
-   Stocked as Swiss alps are: cattle on the lower alps, goats higher, sheep on the highest grazing. The grass is grazed
-   short around them. The places come from their own random numbers, so the rest of the valley is built just as before.
-   The herds come down in autumn, so the Christmas valley has none. */
+/* ---------- alp farms (the Alps and the Swiss courses, summer): where a meadow is open and gentle, a herd at pasture ----------
+   Stocked as Swiss alps are: cattle on the lower alps (and the farms of the lowlands), goats higher, sheep on the highest
+   grazing. The grass is grazed short around them. On a Swiss course the herds stand where its cowbells ring, then on
+   other open meadows; never in woods, scree, ice, lakes, villages or over a tunnel. The places come from their own random
+   numbers, so the rest of the land is built just as before. The herds come down in autumn: the Christmas valley has none. */
 let ylo = 1e9, yhi = -1e9; for (const p of P) { ylo = Math.min(ylo, p.y); yhi = Math.max(yhi, p.y); }
-const altAt = y => { const [a, b] = ALPINE ? [1750, 2550] : [950, 1700]; return a + (b - a) * (y - ylo) / Math.max(1, yhi - ylo); };   // the road's height, read as metres above the sea
+// metres above the sea: true on a Swiss course, read off the road's height on the invented valley
+const altAt = y => { if (real) return y + (real.alt || 0); const [a, b] = ALPINE ? [1750, 2550] : [950, 1700]; return a + (b - a) * (y - ylo) / Math.max(1, yhi - ylo); };
 const band = (alt, lo, hi) => smooth(lo - 150, lo + 150, alt) * (1 - smooth(hi - 150, hi + 150, alt));
 const PASTURES = [];
-if (!real && !SEASON && !XMAS) {
+// where a real course is built up: buildings and hotels counted on a 50 m grid, so "is there a house near here" is cheap
+const BUILT = (() => { const m = new Map(); if (PEAKS) { for (const [x, z] of real.osm.buildings) { const k = Math.floor(x / 50) * 65536 + Math.floor(z / 50); m.set(k, (m.get(k) || 0) + 1); }
+  for (const [x, z] of real.osm.houses || []) { const k = Math.floor(x / 50) * 65536 + Math.floor(z / 50); m.set(k, (m.get(k) || 0) + 3); } } return m; })();
+const housesNear = (x, z, cells = 1) => { if (!BUILT.size) return 0; let n = 0; const cx = Math.floor(x / 50), cz = Math.floor(z / 50); for (let i = -cells; i <= cells; i++) for (let j = -cells; j <= cells; j++) n += BUILT.get((cx + i) * 65536 + cz + j) || 0; return n; };
+// open country on a real course: not in a wood, on scree or ice, in a lake, among houses, or by a tunnel
+const realOpen = (x, z, houses = 0) => !real.wood(x, z) && !real.rock(x, z) && !(real.ice && real.ice(x, z)) && !lakeAt(x, z) && housesNear(x, z) <= houses && Math.abs(x) < TS / 2 - 80 && Math.abs(z) < TS / 2 - 80;
+if ((!real && !SEASON && !XMAS) || PEAKS) {
   let ps = 4242; const pr = () => { ps = (ps * 1664525 + 1013904223) >>> 0; return ps / 4294967296; };
-  for (let k = 0; k < 600 && PASTURES.length < (ALPINE ? 5 : 4); k++) {
-    const i = Math.floor(pr() * N), side = pr() < 0.5 ? -1 : 1, d = 28 + pr() * 30, x = P[i].x + R[i].x * side * d, z = P[i].z + R[i].z * side * d;
-    const nr = nearRoad(x, z); if (!nr || nr.d < 24 || PASTURES.some(p => Math.hypot(p.x - x, p.z - z) < 320)) continue;
-    let lo = 1e9, hi = -1e9, wood = 0;
-    for (let a = 0; a < 8; a++) for (const r of [0, 10, 20]) { const sx = x + Math.cos(a * 0.785) * r, sz = z + Math.sin(a * 0.785) * r, h = meshH(sx, sz); lo = Math.min(lo, h); hi = Math.max(hi, h); wood = Math.max(wood, fbm(sx / 140 + 3, sz / 140 + 7, 3)); }
-    if (hi - lo > 6 || wood > (ALPINE ? 0.37 : 0.5) || (ALPINE && (lo < 47 || hi > 225))) continue;      // open, gentle, out of the lake and below the rock
-    const alt = altAt(meshH(x, z)), w = [['cattle', 3 * band(alt, 900, 2200)], ['goats', 1.5 * band(alt, 1200, 2600)], ['sheep', 2 * band(alt, 1500, 2800)]];
+  const WANT = PEAKS ? Math.max(3, Math.min(10, Math.round(LEN / 2500))) : ALPINE ? 5 : 4, GAP = PEAKS ? 600 : 320;
+  // a Swiss course's cowbells first, then anywhere along the road
+  const bells = PEAKS && real.sounds ? real.sounds.at.filter(e => e[0] === 'cowbells').map(([, f, side, off]) => [Math.floor(f * N) % N, side, off]) : [];
+  for (let k = 0; k < (PEAKS ? 2400 : 600) && PASTURES.length < WANT + bells.length; k++) {
+    const bell = k < bells.length * 30 ? bells[Math.floor(k / 30)] : null;                                          // thirty tries round each bell
+    if (bell && PASTURES.some(p => p.bell === Math.floor(k / 30))) continue;
+    const i = bell ? (bell[0] + Math.round((pr() - 0.5) * 60) + N) % N : Math.floor(pr() * N), side = bell ? bell[1] : pr() < 0.5 ? -1 : 1;
+    const d = bell ? Math.max(30, bell[2] + (pr() - 0.5) * 50) : 28 + pr() * (PEAKS ? 60 : 30), x = P[i].x + R[i].x * side * d, z = P[i].z + R[i].z * side * d;
+    const nr = nearRoad(x, z); if (!nr || nr.d < 24 || PASTURES.some(p => Math.hypot(p.x - x, p.z - z) < GAP) || (TUN.length && inTun(nr.i, 60))) continue;
+    if (PEAKS && !realOpen(x, z, 2)) continue;
+    let lo = 1e9, hi = -1e9, wood = 0, ok = true;
+    for (let a = 0; a < 8; a++) for (const r of [0, 10, 20]) { const sx = x + Math.cos(a * 0.785) * r, sz = z + Math.sin(a * 0.785) * r, h = meshH(sx, sz); lo = Math.min(lo, h); hi = Math.max(hi, h);
+      if (PEAKS) { if (r && (real.wood(sx, sz) || real.rock(sx, sz) || lakeAt(sx, sz))) ok = false; } else wood = Math.max(wood, fbm(sx / 140 + 3, sz / 140 + 7, 3)); }
+    if (!ok || hi - lo > (PEAKS ? 8 : 6) || wood > (ALPINE ? 0.37 : 0.5) || (ALPINE && (lo < 47 || hi > 225))) continue;      // open, gentle, out of the lake and below the rock
+    const alt = altAt(meshH(x, z)), w = [['cattle', 3 * band(alt, PEAKS ? 250 : 900, 2200)], ['goats', 1.5 * band(alt, 1200, 2600)], ['sheep', 2 * band(alt, 1500, 2800)]];
     let r = pr() * w.reduce((s, e) => s + e[1], 0), kind = 'cattle'; for (const [kk, ww] of w) if ((r -= ww) <= 0) { kind = kk; break; }
-    PASTURES.push({ x, z, i, side, kind, r: kind === 'cattle' ? 18 : 14 });
+    if (bell && kind === 'sheep') kind = alt > 1300 ? 'goats' : 'cattle';                                          // (a bell rings round the necks of cattle and goats)
+    PASTURES.push({ x, z, i, side, kind, r: kind === 'cattle' ? 18 : 14, bell: bell ? Math.floor(k / 30) : undefined });
     stamps.push({ x, z, r: 30, amt: 0.3 });
   }
   st0.pastures = PASTURES.map(p => [p.kind, Math.round(p.x), Math.round(p.z)]);
@@ -2595,7 +2612,7 @@ if (XMAS) {
    built in a worker when it is first needed, then walks, grazes and runs by itself; here we only steer it. Runtime
    randomness only (Math.random), so the built world is unchanged. */
 let wildStep = null, wildGo = null, wildNow = null, herdStep = null;
-if (!real && !SEASON) {
+if ((!real && !SEASON) || PEAKS) {
   const RN = Math.random, OFTEN = new URLSearchParams(location.search).get('wildlife') === 'often', WINTER = XMAS, SEAS = WINTER ? 'winter' : 'summer';
   const lib = import('./assets/animals.js').then(L => { L.setWorkerFactory(() => new Worker('assets/animals-worker.js')); return L; });
   lib.catch(e => console.warn('ride: no animals', e));
@@ -2619,7 +2636,8 @@ if (!real && !SEASON) {
 
   const ground = (x, z) => { const n = nearRoad(x, z); if (!n) return meshH(x, z); if (n.d < 3.5) return n.y + 0.01; const y = meshH(x, z); return n.d < 6.8 ? Math.max(y, n.y - 0.72 * (n.d - 3.5) / 3.3) : y; };
   const dryLand = (x, z) => !(ALPINE && meshH(x, z) < 44.8) && !chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 15 * 15) && !(snowAt && (snowAt[0] - x) ** 2 + (snowAt[1] - z) ** 2 < 12 * 12)
-    && !PASTURES.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.r + 6) ** 2);
+    && !PASTURES.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.r + 6) ** 2)
+    && !(PEAKS && (lakeAt(x, z) || (real.ice && real.ice(x, z)) || housesNear(x, z) > 2));        // a Swiss course: not on the water or the ice, nor among the houses
   const wrap = d => ((d % LEN) + LEN * 1.5) % LEN - LEN / 2;
   const q0 = mkPose();
   const pick = (alt, mode) => {
@@ -2647,11 +2665,14 @@ if (!real && !SEASON) {
   let cur = null, busy = false, gap = OFTEN ? 80 : 900 + RN() * 1800, lastS = null;
   const end = () => { if (!cur) return; for (const m of cur.members) m.a.dispose(); cur = null; };
   // plan where the animals come out (from the rider's position now), or null if the ground there will not do
+  // not in a tunnel or in a village (the Swiss courses run through both)
+  const wild = (s0, q) => !(TUN.length && inTun(Math.floor(((s0 % LEN) + LEN) % LEN / LEN * N) % N, 80)) && !(PEAKS && housesNear(q.p.x, q.p.z, 2) > 6);
   const plan = (k, md, n) => {
     const w = WILD[k], v = Math.max(st.v, 3), side = RN() < 0.5 ? -1 : 1, members = [], q = q0;
     if (md === 'cross') {
       const dA = w.slow ? 7 + RN() * 5 : 22 + RN() * 10, dB = w.slow ? 12 + RN() * 6 : 26 + RN() * 10, skew = (RN() - 0.5) * 0.6;
       const s0 = st.s + Math.min(150, Math.max(40, v * dA / w.vc + 22)); at(s0, q);      // timed to reach the middle of the road about 22 m ahead of you
+      if (!wild(s0, q)) return null;
       const ax = q.p.x + q.r.x * side * dA + q.t.x * skew * dA, az = q.p.z + q.r.z * side * dA + q.t.z * skew * dA;
       const bx = q.p.x - q.r.x * side * dB - q.t.x * skew * dB, bz = q.p.z - q.r.z * side * dB - q.t.z * skew * dB;
       if (!passable(w, ax, az, bx, bz)) return null;
@@ -2663,6 +2684,7 @@ if (!real && !SEASON) {
       return { s0, members };
     }
     const s0 = st.s + 110 + RN() * 50; at(s0, q); let sd = side;
+    if (!wild(s0, q)) return null;
     if (w.up) { const hi = s => ground(q.p.x + q.r.x * s * 14, q.p.z + q.r.z * s * 14); sd = hi(1) > hi(-1) ? 1 : -1; }      // chamois and ibex keep to the higher ground, looking down
     const d = w.vd[0] + RN() * (w.vd[1] - w.vd[0]), x = q.p.x + q.r.x * sd * d, z = q.p.z + q.r.z * sd * d;
     if (!dryLand(x, z) || Math.abs(ground(x + 1.5, z) - ground(x - 1.5, z)) / 3 > w.climb || Math.abs(ground(x, z + 1.5) - ground(x, z - 1.5)) / 3 > w.climb) return null;
@@ -2896,14 +2918,16 @@ if (!real && !SEASON) {
   const BREEDS = { cattle: ['cow', ['braunvieh', 'braunvieh', 'braunvieh', 'simmental', 'eringer']], goats: ['goat', ['alpine', 'alpine', 'blackneck', 'saanen']], sheep: ['sheep', ['whiteface', 'whiteface', 'blacknose', 'brownhead']] };
   const herds = PASTURES.map(p => {
     const G = new THREE.Group();
-    if (p.kind !== 'sheep' || altAt(meshH(p.x, p.z)) > 1650) { const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9); p.hut = hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x)); }   // the hut stands on the far side of the pasture
+    const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9), alt = altAt(meshH(p.x, p.z));
+    // the hut stands on the far side of the pasture; on a Swiss course none in the lowlands (a farmhouse is not an alp hut) or where the map already has a building
+    if ((p.kind !== 'sheep' || alt > 1650) && !(PEAKS && (alt < 900 || housesNear(ox, oz, 1) > 0 || !realOpen(ox, oz)))) p.hut = hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x));
     scene.add(G);
     return { ...p, G, members: [], n: p.kind === 'cattle' ? 6 + Math.floor(RN() * 5) : p.kind === 'goats' ? 8 + Math.floor(RN() * 6) : 12 + Math.floor(RN() * 10) };
   });
-  // built one herd at a time, nearest the rider first, from the first frame on; four individuals of each breed, reused across the herd
-  const buildHerds = async () => {
-    at(st.s, q0);
-    for (const hd of [...herds].sort((a, b) => Math.hypot(a.x - q0.p.x, a.z - q0.p.z) - Math.hypot(b.x - q0.p.x, b.z - q0.p.z))) {
+  // a herd is built as you come within 1.4 km, one herd at a time, and let go again past 2 km; four individuals of each
+  // breed, reused across the herd
+  let queue = Promise.resolve();
+  const buildHerd = hd => { hd.state = 'building'; queue = queue.then(async () => {
       const [sp, breeds] = BREEDS[hd.kind], main = breeds[Math.floor(RN() * breeds.length)];
       hd.members = await Promise.all(Array.from({ length: hd.n }, () => {
         let x = hd.x, z = hd.z; for (let t = 0; t < 8; t++) { const a = RN() * 6.283, r = Math.sqrt(RN()) * hd.r; x = hd.x + Math.cos(a) * r; z = hd.z + Math.sin(a) * r; if (offRoad(x, z)) break; }
@@ -2911,10 +2935,9 @@ if (!real && !SEASON) {
         return make(sp, { variant, seed: 1 + Math.floor(RN() * 4), quality: 'crowd', position: new V3(x, ground(x, z), z), heading: RN() * 6.283 })
           .then(a => { a.play('eat', { duration: 3 + RN() * 9 }); return { a, t: RN() * 8, curious: RN() < 0.6, looking: false }; });
       })).catch(() => []);
-      st0.herds = herds.map(h => h.kind + ' ' + h.members.length);
-    }
-  };
-  let herdsBuilt = false;
+      hd.state = 'built'; st0.herds = herds.map(h => h.kind + ' ' + h.members.length);
+    }); };
+  const dropHerd = hd => { for (const m of hd.members) m.a.dispose(); hd.members = []; hd.state = null; st0.herds = herds.map(h => h.kind + ' ' + h.members.length); };
   const graze = (hd, m, dt, dist) => {
     const a = m.a;
     if ((m.t -= dt) <= 0) {                                 // now graze, now look up and chew, now and then wander a few steps
@@ -2928,10 +2951,10 @@ if (!real && !SEASON) {
     a.update(dt);
   };
   herdStep = dt => {
-    if (!herdsBuilt) { herdsBuilt = true; if (herds.length) buildHerds(); }
     const cp = camera.position;
     for (const hd of herds) {
       const d = Math.hypot(hd.x - cp.x, hd.z - cp.z);
+      if (!hd.state && d < 1400) buildHerd(hd); else if (hd.state === 'built' && d > 2000) dropHerd(hd);
       hd.G.visible = d < 900;
       for (const m of hd.members) { m.a.object.visible = d < 900; if (d < 300) { m.a.setLod(d > 90 ? 2 : 1); graze(hd, m, dt, Math.hypot(m.a.position.x - cp.x, m.a.position.z - cp.z)); } }
     }
@@ -4852,6 +4875,7 @@ function startWorld() {
   };
   const list = WORLD.at.map(([name, f, side, off, range, gain]) => { const q = at(f * LEN, snd.spose); return mk(name, q.p.x + q.r.x * side * off, q.p.z + q.r.z * side * off, range, gain); });
   if (real) for (const [x, z] of (st.built.spots || []).slice(st.built.fields || 0).sort((a, b) => b[2] - a[2]).slice(0, 3)) list.push(mk('sheep', x, z, 190, 0.5));   // the three biggest flocks
+  if (PEAKS) for (const p of PASTURES) { if (p.kind === 'sheep') list.push(mk('sheep', p.x, p.z, 190, 0.5)); else if (p.bell === undefined && !list.some(e => e.name === 'cowbells' && Math.hypot(e.x - p.x, e.z - p.z) < 400)) list.push(mk('cowbells', p.x, p.z, p.kind === 'cattle' ? 300 : 200, p.kind === 'cattle' ? 0.6 : 0.4)); }
   if (WORLD.bed && !real) for (const p of PASTURES) list.push(p.kind === 'sheep' ? mk('sheep', p.x, p.z, 190, 0.5) : mk('cowbells', p.x, p.z, p.kind === 'cattle' ? 300 : 200, p.kind === 'cattle' ? 0.75 : 0.4));   // bells where the cattle and goats graze, bleating at the flocks
   snd.emit = { bus, list, bed: WORLD.bed && mk(WORLD.bed[0], 0, 0, 0, WORLD.bed[1]) };
   if (YEARLANE) snd.emit.year = [['spring', 0.5], ['summer', 0.45], ['autumn', 0.4], ['winter', 0.22]].map(([n, g]) => mk('season-' + n, 0, 0, 0, g));   // the lane: a sound for each season
