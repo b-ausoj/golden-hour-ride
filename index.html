@@ -274,7 +274,7 @@ const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js
 // What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
 const courseExtras = courseFiles && courseFiles[0].then(() => {
   const c = window.RIDE_COURSES[COURSE];
-  return { ground: c.look === 'alps' ? Promise.all([`${COURSE}_ortho.jpg?v=2`, `${COURSE}_relief.jpg?v=2`, 'alpine_grass.png'].map(n => loadOpt(`assets/${n}`))) : null,
+  return { ground: c.look === 'alps' ? Promise.all([`${COURSE}_ortho.jpg?v=3`, `${COURSE}_relief.jpg?v=3`, 'alpine_grass.png'].map(n => loadOpt(`assets/${n}`))) : null,
            sett: c.surface && c.surface.some(r => r[1] === 'sett') ? Promise.all(['patterned_cobblestone_diff_2k', 'patterned_cobblestone_nor_gl_2k', 'patterned_cobblestone_arm_2k'].map(n => loadOpt(`assets/${n}.jpg`))) : null };
 }, () => ({}));
 const woodP = Promise.all(['rough_wood_diff_1k', 'rough_wood_nor_gl_1k'].map(n => loadOpt(`assets/${n}.jpg`)));
@@ -1276,6 +1276,15 @@ function shoulderTex() {
 }
 litterize(road.material, 'road'); snowify(road.material, 'road');
 const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
+if (GROUND) shoulderMat.onBeforeCompile = sh => {      // on a pass the verge is the meadow beside it, as the photos show it: gravel only at the road's edge
+  sh.uniforms.uOrtho = { value: GROUND.ortho };
+  sh.vertexShader = 'varying vec3 vWp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  sh.fragmentShader = 'uniform sampler2D uOrtho; varying vec3 vWp;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    { vec3 oc = texture2D(uOrtho, vWp.xz / ${TS.toFixed(1)} + 0.5).rgb; float bl = dot(oc, vec3(0.333));
+      vec3 turf = max(vec3(0.), mix(vec3(bl), oc, 1.2)) * pow(bl, 0.2) * 0.8;                  // graded as the ground is
+      float grain = pow(dot(diffuseColor.rgb, vec3(0.333)) / 0.06, 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 1.3, turf * clamp(grain, 0.6, 1.4), smoothstep(0.06, 0.2, vMapUv.x)); }`);
+};
 litterize(shoulderMat, 'ground'); snowify(shoulderMat, 'ground');
 for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5)]) {
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
@@ -3333,6 +3342,7 @@ WEATHER.alpsnow = { ...WEATHER.golden, sun: 6, sunCol: [1, 0.8, 0.62], hemi: 3.6
 WEATHER.alpsun = { ...WEATHER.alpine, snow: 0 };                                               // the same clear evening with nothing falling
 WEATHER.alpfresh = { ...WEATHER.alpine, snow: 0, settle: 1, hemi: 3.0, expo: 0.33, mote: 0.9, rays: 1.1 };   // the snow has stopped and the sun is back out on it
 for (const k in WEATHER) WEATHER[k].snow ??= 0;
+if (PEAKS) { const t = smooth(12, 36, SUN_ELEV); WEATHER.golden.sunCol = [1, 0.69 + 0.24 * t, 0.44 + 0.34 * t]; }      // a pass's sun: golden when it is low, nearly white by mid-morning height
 const wx = JSON.parse(JSON.stringify(WEATHER.golden));
 let wxTarget = WEATHER.golden;
 function setWeather(name, instant) {

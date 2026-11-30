@@ -7,8 +7,8 @@ Source: swisstopo SWISSIMAGE (10 cm orthophotos, here their 2 m versions), free 
 The photos were taken with the sun high in the south and carry its light and shadow. The ride lights the land itself, from a
 low evening sun, so that light is taken out again: the sun of the flight is found from how brightness follows the slope of the
 terrain, and each pixel is divided by the light the terrain model says it had (sunlit or in a ridge's shadow).
-The road itself is painted out of the photos: the ride draws its own road, and a photographed one beside it would show as a
-pale double. Run from the project folder, after the course's own script (e.g. tools/build_gotthard.py, which caches the
+The road itself is painted out of the photos, and the buildings: the ride draws its own road, and a photographed one beside it
+would show as a pale double; a roof or a farmyard would show as bare brown ground. Run from the project folder, after the course's own script (e.g. tools/build_gotthard.py, which caches the
 2 m heights in tools/.cache), with the course's name and, if you like, the year of the flight to use:
   uv run --no-project --python 3.12 --with numpy --with pillow --with scipy python tools/build_pass_ortho.py gotthard
 (about 30 MB of photos are cached in tools/.cache too)
@@ -187,7 +187,17 @@ for f, (m, have) in ring.items():
     print('flight %s faded in over %d m round its tiles' % (YEARS[f], FEATHER))
     del m, lf, af
 
-# ---- paint the road out: each pixel on it takes the colour of the nearest ground beside it, softened
+# grown over or bare: the granite is pale, the turf and the woods darker and green (lichen on the rock reads as turf too);
+# rock in deep shadow is blue with the sky's light, so not green
+def grown(alb):
+    lum = alb.mean(2) + 1e-4
+    exg = (2 * alb[..., 1] - alb[..., 0] - alb[..., 2]) / (3 * lum)
+    t0 = 0.02 + 0.06 * np.clip(lum / 0.12, 0, 1)                           # in shadow the colour is faint: a little green is enough
+    return np.clip((exg - t0) / 0.1, 0, 1) * np.clip((0.38 - lum) / 0.12, 0, 1)
+
+# ---- paint the road out, and the buildings: the ride draws its own road and none of the houses (but a pass's landmarks),
+# and a photographed road beside it would show as a pale double, a roof or a farmyard as a patch of bare brown ground.
+# Each pixel painted out takes the colour of the nearest green ground (or, with none close, of any ground), softened.
 P2 = lambda x, z: ((x + size / 2) / 2, (z + size / 2) / 2)              # course metres to the 2 m pixel grid
 road = Image.new('L', lin.shape[1::-1], 0); ImageDraw.Draw(road).line([P2(p[0], p[2]) for p in course['road']], fill=255, width=7, joint='curve')
 on = np.asarray(road) > 0
@@ -195,8 +205,20 @@ far = ndimage.distance_transform_edt(~on) * 2                            # metre
 lum = alb.mean(2) + 1e-4
 on |= (far < 9) & (lum > 0.2) & ((2 * alb[..., 1] - alb[..., 0] - alb[..., 2]) / (3 * lum) < 0.1)     # and its pale grey edges, where the map's line is a little off
 on = ndimage.binary_dilation(on, iterations=1)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from swisspass import to_lv95
+roofs, nb = Image.new('L', lin.shape[1::-1], 0), 0
+body = os.path.join(CACHE, f'{KEY}_osm_body.json')                      # the course's own OpenStreetMap download (its script made it)
+for e in json.load(open(body))['elements'] if os.path.exists(body) else []:
+    if e.get('type') == 'way' and e.get('tags', {}).get('building') and len(e.get('geometry', ())) >= 3:
+        ImageDraw.Draw(roofs).polygon([P2(E - cE, cN - N) for E, N in (to_lv95(q['lat'], q['lon']) for q in e['geometry'])], fill=255); nb += 1
+on |= ndimage.binary_dilation(np.asarray(roofs) > 0, iterations=2)       # with their eaves, and the yard and shadow round them
+print('buildings painted out:', nb)
+green = ~on & (grown(alb) > 0.5)
+dg, (gy, gx) = ndimage.distance_transform_edt(~green, return_indices=True)
 _, (iy, ix) = ndimage.distance_transform_edt(on, return_indices=True)
-fill = alb[iy, ix]
+near_green = (dg * 2 < 15)[..., None]
+fill = np.where(near_green, alb[gy, gx], alb[iy, ix]); del dg, gy, gx, iy, ix
 fill = np.stack([ndimage.gaussian_filter(fill[..., c], 2) for c in range(3)], -1)
 alb = np.where(on[..., None], fill, alb)
 print('road painted out: %.0f%% of the square' % (on.mean() * 100))
@@ -218,12 +240,7 @@ gz1, gx1 = np.gradient(up(dem), 2.0)
 fade = np.clip((far - 6) / 24, 0, 1)                                    # none by the road, where the mesh is shaped to it and not to the survey
 dx, dz = (gx2 - gx1) * fade, (gz2 - gz1) * fade
 print('fine relief: slope difference p50 %.2f, p95 %.2f' % tuple(np.percentile(np.hypot(dx, dz), [50, 95])))
-# grown over or bare: the granite is pale, the turf and the woods darker and green (lichen on the rock reads as turf too);
-# rock in deep shadow is blue with the sky's light, so not green
-lum = alb.mean(2) + 1e-4
-exg = (2 * alb[..., 1] - alb[..., 0] - alb[..., 2]) / (3 * lum)
-t0 = 0.02 + 0.06 * np.clip(lum / 0.12, 0, 1)                           # in shadow the colour is faint: a little green is enough
-veg = np.clip((exg - t0) / 0.1, 0, 1) * np.clip((0.38 - lum) / 0.12, 0, 1)
+veg = grown(alb)
 veg = ndimage.gaussian_filter(np.where(far < 10, ndimage.gaussian_filter(veg, 6), veg), 0.8)     # on and by the road: like the ground around it
 SL = 0.3                                                               # slope units per step of 1/255 x 2/SL: a difference of 1 (45 degrees) at the clip
 rel = np.stack([0.5 + np.clip(dx * SL, -0.5, 0.5), 0.5 + np.clip(dz * SL, -0.5, 0.5), veg], -1)
