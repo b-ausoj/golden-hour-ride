@@ -1516,6 +1516,30 @@ if (real && !PEAKS) {
   st0.spots = stamps.map(s => [Math.round(s.x), Math.round(s.z), s.amt]);
 }
 
+/* ---------- alp farms (the Alps, summer): where a meadow is open and gentle, a herd at pasture ----------
+   Stocked as Swiss alps are: cattle on the lower alps, goats higher, sheep on the highest grazing. The grass is grazed
+   short around them. The places come from their own random numbers, so the rest of the valley is built just as before.
+   The herds come down in autumn, so the Christmas valley has none. */
+let ylo = 1e9, yhi = -1e9; for (const p of P) { ylo = Math.min(ylo, p.y); yhi = Math.max(yhi, p.y); }
+const altAt = y => { const [a, b] = ALPINE ? [1750, 2550] : [950, 1700]; return a + (b - a) * (y - ylo) / Math.max(1, yhi - ylo); };   // the road's height, read as metres above the sea
+const band = (alt, lo, hi) => smooth(lo - 150, lo + 150, alt) * (1 - smooth(hi - 150, hi + 150, alt));
+const PASTURES = [];
+if (!real && !SEASON && !XMAS) {
+  let ps = 4242; const pr = () => { ps = (ps * 1664525 + 1013904223) >>> 0; return ps / 4294967296; };
+  for (let k = 0; k < 600 && PASTURES.length < (ALPINE ? 5 : 4); k++) {
+    const i = Math.floor(pr() * N), side = pr() < 0.5 ? -1 : 1, d = 28 + pr() * 30, x = P[i].x + R[i].x * side * d, z = P[i].z + R[i].z * side * d;
+    const nr = nearRoad(x, z); if (!nr || nr.d < 24 || PASTURES.some(p => Math.hypot(p.x - x, p.z - z) < 320)) continue;
+    let lo = 1e9, hi = -1e9, wood = 0;
+    for (let a = 0; a < 8; a++) for (const r of [0, 10, 20]) { const sx = x + Math.cos(a * 0.785) * r, sz = z + Math.sin(a * 0.785) * r, h = meshH(sx, sz); lo = Math.min(lo, h); hi = Math.max(hi, h); wood = Math.max(wood, fbm(sx / 140 + 3, sz / 140 + 7, 3)); }
+    if (hi - lo > 6 || wood > (ALPINE ? 0.37 : 0.5) || (ALPINE && (lo < 47 || hi > 225))) continue;      // open, gentle, out of the lake and below the rock
+    const alt = altAt(meshH(x, z)), w = [['cattle', 3 * band(alt, 900, 2200)], ['goats', 1.5 * band(alt, 1200, 2600)], ['sheep', 2 * band(alt, 1500, 2800)]];
+    let r = pr() * w.reduce((s, e) => s + e[1], 0), kind = 'cattle'; for (const [kk, ww] of w) if ((r -= ww) <= 0) { kind = kk; break; }
+    PASTURES.push({ x, z, i, side, kind, r: kind === 'cattle' ? 18 : 14 });
+    stamps.push({ x, z, r: 30, amt: 0.3 });
+  }
+  st0.pastures = PASTURES.map(p => [p.kind, Math.round(p.x), Math.round(p.z)]);
+}
+
 /* ---------- meadow: a field of grass that travels with the rider and reads the terrain's height ---------- */
 {
   const data = new Float32Array(TW * TW * 4), mix = tGeo.attributes.aMix.array;
@@ -2059,6 +2083,7 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
   spots.forEach(([x, y, z], i) => {
     const s = 0.9 + rnd() * 0.9;
     ps.set(x, y - 0.3, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(s * (0.85 + rnd() * 0.3), s, s * (0.85 + rnd() * 0.3));
+    if (PASTURES.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.r + 8) ** 2)) sc.setScalar(0);          // the pasture is kept clear (the tree is still counted, so the forest stays as it was)
     const fol = fols[which[i]], j = filled[which[i]]++;
     m4.compose(ps, q, sc); fol.setMatrixAt(j, m4); if (keep) m4.toArray(keep.mat, i * 16); else trunk.setMatrixAt(i, m4);
     if (XMAS && xl.p.length < 110000 * 3) {            // fairy lights wound round the trees beside the road
@@ -2565,11 +2590,9 @@ if (XMAS) {
    chamois, mountain hares and marmots. Ibex and ptarmigan only up on the pass. At Christmas the mountain hares and the
    ptarmigan are white, the chamois dark, and the marmots asleep. A sighting comes every few kilometres; ?wildlife=often
    brings them every hundred metres or so, for checking. Runtime randomness only (Math.random), so the built world is unchanged. */
-let wildStep = null, wildGo = null, wildNow = null;
+let wildStep = null, wildGo = null, wildNow = null, herdStep = null;
 if (!real && !SEASON) {
   const RN = Math.random, OFTEN = new URLSearchParams(location.search).get('wildlife') === 'often', WINTER = XMAS;
-  let ylo = 1e9, yhi = -1e9; for (const p of P) { ylo = Math.min(ylo, p.y); yhi = Math.max(yhi, p.y); }
-  const [A0, A1] = ALPINE ? [1750, 2550] : [950, 1700], altAt = y => A0 + (A1 - A0) * (y - ylo) / Math.max(1, yhi - ylo);     // the road's height, read as metres above the sea
   const SPH = new THREE.SphereGeometry(1, 14, 10), CYL = new THREE.CylinderGeometry(1, 1, 1, 8), LEG = new THREE.CylinderGeometry(1, 0.6, 1, 8), NECK = new THREE.CylinderGeometry(0.62, 1, 1, 8), CONE = new THREE.ConeGeometry(1, 1, 8);
   let mats = new Map();                                     // the materials of whatever is in view now, so it can fade in and out as one
   const mat = c => mats.get(c) || mats.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 1, alphaHash: true })).get(c);
@@ -2597,10 +2620,10 @@ if (!real && !SEASON) {
     if (o.belly) part(C, SPH, o.belly, 0, lg - bh * 0.36, L * 0.02, bw * 0.74, bh * 0.52, L * 0.36);
     if (o.rump) part(C, SPH, o.rump, 0, lg + bh * 0.2, -L * 0.46, bw * 0.62, bh * 0.56, L * 0.06);
     if (o.stripe) part(C, SPH, o.stripe, 0, lg + bh * 0.86, 0, bw * 0.28, bh * 0.16, L * 0.34);  // the dark line down the back
-    const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => leg(C, sx * bw * 0.55, lg, sz * L * 0.3, lg, o.lr, o.lc ?? o.c, o.lc2, o.hoof));
+    const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => leg(C, sx * bw * 0.55, lg, sz * L * 0.3, lg, o.lr, (sz < 0 && o.lcH) || (o.lc ?? o.c), o.lc2, o.hoof));
     const neck = grp(C, 0, lg + bh * 0.5, L * 0.36); neck.rotation.order = 'YXZ';
     part(neck, NECK, o.nc ?? o.c, 0, o.nl * 0.5, 0, o.nr, o.nl * 1.05, o.nr * 0.9);
-    const head = grp(neck, 0, o.nl, 0); o.head(head); if (o.more) o.more(C);
+    const head = grp(neck, 0, o.nl, 0); o.head(head); if (o.more) o.more(C); if (o.neck) o.neck(neck);
     return { A, B, C, legs, neck, head, o, ph: RN(), k: 0, tilt: o.n0, hp: 0, yaw: 0, sit: 0, fly: 0, alt: 0 };
   };
   // a bird on the ground: body, folded wings that open to fly, a bobbing head
@@ -2684,7 +2707,8 @@ if (!real && !SEASON) {
   };
 
   const ground = (x, z) => { const n = nearRoad(x, z); if (!n) return meshH(x, z); if (n.d < 3.5) return n.y + 0.01; const y = meshH(x, z); return n.d < 6.8 ? Math.max(y, n.y - 0.72 * (n.d - 3.5) / 3.3) : y; };
-  const dryLand = (x, z) => !(ALPINE && meshH(x, z) < 44.8) && !chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 15 * 15) && !(snowAt && (snowAt[0] - x) ** 2 + (snowAt[1] - z) ** 2 < 12 * 12);
+  const dryLand = (x, z) => !(ALPINE && meshH(x, z) < 44.8) && !chalets.some(c => (c[0] - x) ** 2 + (c[1] - z) ** 2 < 15 * 15) && !(snowAt && (snowAt[0] - x) ** 2 + (snowAt[1] - z) ** 2 < 12 * 12)
+    && !PASTURES.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (p.r + 6) ** 2);
   const wrap = d => ((d % LEN) + LEN * 1.5) % LEN - LEN / 2;
   const q0 = mkPose();
   const pick = (alt, mode) => {
@@ -2772,7 +2796,7 @@ if (!real && !SEASON) {
     const s = Math.sin(an.ph * 6.283), leap = g === 'bound' || g === 'hop';
     an.B.position.y = o.lg + (leap ? Math.max(0, s) * o.lift * Math.min(1, sp / an.vr) : Math.abs(Math.sin(an.ph * 12.566)) * 0.012 * o.L) * an.k;
     an.B.rotation.x = (leap ? -Math.sin(an.ph * 6.283 + 1) * 0.12 * an.k : 0) - an.sit * 1.15;
-    const tilt = pose === 'graze' ? 2.1 : pose === 'alert' ? o.n0 - 0.15 : o.n0 + (g && g !== 'walk' ? 0.3 : 0), hp = pose === 'graze' ? 0.9 : 0;
+    const tilt = pose === 'graze' ? o.nG ?? 2.1 : pose === 'alert' ? o.n0 - 0.15 : o.n0 + (g && g !== 'walk' ? 0.3 : 0), hp = pose === 'graze' ? o.hG ?? 0.9 : 0;
     an.tilt = ease(an.tilt, tilt + an.sit * 1.1, dt * 3); an.hp = ease(an.hp, hp, dt * 3); an.yaw = ease(an.yaw, lookYaw, dt * 3.5);
     an.neck.rotation.set(an.tilt, an.yaw, 0); an.head.rotation.x = -an.tilt + an.hp + an.sit * 1.15;
   };
@@ -2842,6 +2866,111 @@ if (!real && !SEASON) {
     if (cur.out >= 0.9) end();
   };
   wildNow = () => cur && { kind: cur.k, mode: cur.mode, ahead: Math.round(wrap(cur.s0 - st.s)), members: cur.members.map(m => m.state), altitude: Math.round(altAt(at(st.s, q0).p.y)) };
+
+  /* the herds on the alp farms: Swiss breeds, with bells on the cattle and goats */
+  const bell = (nk, r, c = 0xb08a3a) => { part(nk, CYL, 0x2e2117, 0, 0.3 * r * 3, 0, r * 1.08, r * 0.35, r * 1.0); part(nk, NECK, c, 0, 0.3 * r * 3 - r * 0.2, r * 1.25, r * 0.42, r * 0.7, r * 0.42, 0.5); };   // a leather collar, the bell at the throat
+  const cow = t => {                                       // Braunvieh, grey-brown with a pale muzzle; Simmental, red with a white face and legs; Eringer, black and stocky
+    const c = { brown: 0x7a6b5d, simm: 0x9e4f2a, erin: 0x2a201b }[t], face = t === 'simm' ? 0xf0ebe2 : c, L = t === 'erin' ? 1.8 : 2.0, lg = t === 'erin' ? 0.62 : 0.72;
+    return quad({ L, bw: 0.34, bh: 0.42, lg, lr: 0.075, n0: 1.05, nG: 2.55, hG: 1.25, nl: 0.42, nr: 0.21, stride: 1.7, walk: 3, run: 'trot', lift: 0, c,
+      belly: t === 'simm' ? 0xf0ebe2 : t === 'brown' ? 0x968a7c : 0x3a2f28, lc: t === 'simm' ? 0xefe9df : c, hoof: 0x1d1714,
+      head: h => { part(h, SPH, face, 0, 0, 0.08, 0.13, 0.15, 0.2); part(h, SPH, face, 0, -0.06, 0.27, 0.11, 0.1, 0.1);
+        part(h, SPH, t === 'brown' ? 0xe6ddcf : 0x3a302a, 0, -0.08, 0.33, 0.085, 0.07, 0.05); part(h, SPH, 0x231c18, 0, -0.07, 0.37, 0.05, 0.035, 0.02); eyes(h, 0.115, 0.04, 0.14, 0.018);
+        for (const s of [-1, 1]) { part(h, SPH, face, s * 0.17, 0.05, -0.02, 0.09, 0.035, 0.05, 0, 0, s * 0.35);
+          tine(h, [[s * 0.08, 0.11, -0.04], [s * 0.19, 0.15, -0.03], [s * 0.25, 0.25, 0.02]], 0.03, 0.013, 0xe0d4ba); part(h, SPH, 0x2a221c, s * 0.25, 0.26, 0.025, 0.014); } },
+      neck: nk => bell(nk, 0.21),
+      more: C => { part(C, SPH, 0xd6a197, 0, lg - 0.34, -0.34, 0.13, 0.09, 0.15);                                              // the udder
+        stick(C, [0, lg + 0.33, -L * 0.48], [0, lg - 0.32, -L * 0.53], 0.022, c); part(C, SPH, 0x2a221c, 0, lg - 0.36, -L * 0.53, 0.045, 0.09, 0.045); } });
+  };
+  const goat = t => {                                      // the chamois-coloured mountain goat; the white Saanen; the Valais Blackneck, black in front and white behind
+    const c = { gems: 0x8a5a32, saanen: 0xefebe2, blackneck: 0xefebe2 }[t], dark = 0x1c1816, front = t === 'blackneck' ? dark : c;
+    return quad({ L: 0.95, bw: 0.16, bh: 0.2, lg: 0.48, lr: 0.03, n0: 0.6, nG: 2.3, nl: 0.26, nr: 0.075, stride: 1.6, walk: 2, run: 'bound', lift: 0.15, c, nc: front,
+      belly: t === 'gems' ? dark : c, stripe: t === 'gems' ? dark : undefined, lc: front, lcH: t === 'blackneck' ? c : undefined, lc2: t === 'gems' ? dark : undefined, hoof: 0x1a1512,
+      head: h => { const hc = t === 'gems' ? c : front;
+        part(h, SPH, hc, 0, 0, 0.04, 0.06, 0.07, 0.11); part(h, SPH, hc, 0, -0.03, 0.14, 0.035, 0.038, 0.06); part(h, SPH, 0x15110f, 0, -0.03, 0.195, 0.02); eyes(h, 0.052, 0.02, 0.07, 0.011);
+        part(h, CONE, t === 'saanen' ? c : dark, 0, -0.1, 0.12, 0.022, 0.08, 0.022, Math.PI);                                         // the beard
+        for (const s of [-1, 1]) { part(h, SPH, hc, s * 0.075, 0.02, 0, 0.022, 0.06, 0.03, 0, 0, s * 1.2);
+          if (t === 'gems') part(h, SPH, dark, s * 0.045, 0.01, 0.08, 0.012, 0.025, 0.08, 0.2);
+          if (t !== 'saanen') { const pts = []; for (let i = 0; i <= 6; i++) { const a = 1.7 * i / 6; pts.push([s * (0.025 + 0.04 * i / 6), 0.06 + 0.17 * Math.sin(a), 0.02 - 0.17 * (1 - Math.cos(a))]); } tine(h, pts, 0.018, 0.007, 0x3b3128); } } },
+      neck: nk => bell(nk, 0.075, 0xc9a24a),
+      more: C => { if (t === 'blackneck') part(C, SPH, dark, 0, 0.48 + 0.01, 0.95 * 0.27, 0.16 * 1.0, 0.2 * 1.1, 0.95 * 0.25); } });
+  };
+  const sheep = t => {                                     // the White Alpine sheep; the Valais Blacknose, with its black face and knees and its curled horns; the Brown-headed
+    const wool = t === 'brown' ? 0xe6e0d2 : 0xebe6d9, face = { white: 0xe2d8ca, blacknose: 0x171311, brown: 0x4a3426 }[t];
+    return quad({ L: 1.0, bw: 0.25, bh: 0.27, lg: 0.36, lr: 0.028, n0: 0.95, nG: 2.4, hG: 1.1, nl: 0.16, nr: 0.13, stride: 1.4, walk: 1.8, run: 'bound', lift: 0.1, c: wool, belly: wool,
+      lc: t === 'blacknose' ? wool : face === 0xe2d8ca ? 0xd8cfc1 : face, lc2: t === 'blacknose' ? 0x171311 : undefined, hoof: 0x1a1512,
+      head: h => { part(h, SPH, wool, 0, 0.05, -0.01, 0.1, 0.08, 0.08); part(h, SPH, face, 0, 0, 0.06, 0.065, 0.075, 0.11); part(h, SPH, face, 0, -0.03, 0.15, 0.045, 0.045, 0.05); eyes(h, 0.058, 0.02, 0.08, 0.011);
+        for (const s of [-1, 1]) { part(h, SPH, t === 'white' ? 0xd9a89c : face, s * 0.08, 0.02, 0.02, 0.06, 0.02, 0.03, 0, 0, s * 0.3);
+          if (t === 'blacknose') { const pts = []; for (let i = 0; i <= 10; i++) { const a = 4.4 * i / 10, rr = 0.075 * (1 - i / 16); pts.push([s * (0.05 + 0.05 * i / 10), 0.05 + rr * Math.sin(a), -0.02 - rr * (1 - Math.cos(a)) + 0.03 * i / 10]); } tine(h, pts, 0.02, 0.009, 0x5a4a3a); } } },
+      more: C => { for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283; part(C, SPH, wool, Math.cos(a) * 0.17, 0.36 + 0.2 + Math.sin(a) * 0.06, (i / 6 - 0.5) * 0.7, 0.13); } } });   // tufts of fleece
+  };
+  const bakeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), bm = new THREE.Matrix4(), binv = new THREE.Matrix4();
+  // one mesh per moving part instead of thirty, so a herd costs little to draw: the meshes under root (and not under skip) merged in root's frame
+  const bake = (root, skip = []) => {
+    root.updateWorldMatrix(true, true); binv.copy(root.matrixWorld).invert();
+    const geos = [], drop = [];
+    root.traverse(o => {
+      if (!o.isMesh || o.material === bakeMat) return;
+      for (let p = o.parent; p && p !== root; p = p.parent) if (skip.includes(p)) return;
+      const g = o.geometry.clone().applyMatrix4(bm.multiplyMatrices(binv, o.matrixWorld)), n = g.attributes.position.count, cl = new Float32Array(n * 3), c = o.material.color;
+      for (let i = 0; i < n; i++) cl.set([c.r, c.g, c.b], i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(cl, 3)); geos.push(g); drop.push(o);
+    });
+    for (const o of drop) o.parent.remove(o);
+    const m = new THREE.Mesh(mergeGeometries(geos), bakeMat); m.castShadow = m.receiveShadow = true; root.add(m); geos.forEach(g => g.dispose());
+  };
+  const hutMats = [0x8a857c, 0x5b3f29, 0x6a6762, 0x211a15].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
+  const hut = (G, x, z, a) => {                            // an alp hut: dry-stone walls, a timber gable, a roof of stone slabs; and a wooden trough by the door
+    const y = Math.min(meshH(x - 3, z - 3), meshH(x + 3, z - 3), meshH(x - 3, z + 3), meshH(x + 3, z + 3)) - 0.3, h = new THREE.Group(); h.position.set(x, y, z); h.rotation.y = a; G.add(h);
+    const box = (m, px, py, pz, sx, sy, sz, rz = 0) => { const b = new THREE.Mesh(CUBE, hutMats[m]); b.position.set(px, py, pz); b.scale.set(sx, sy, sz); b.rotation.z = rz; b.castShadow = b.receiveShadow = true; h.add(b); };
+    box(0, 0, 1.3, 0, 7, 2.6, 5); box(1, 3.45, 3.0, 0, 0.12, 0.9, 4.6); box(1, -3.45, 3.0, 0, 0.12, 0.9, 4.6);
+    for (const s of [-1, 1]) box(2, 0, 3.45, s * 1.45, 7.8, 0.22, 3.4, 0), h.children.at(-1).rotation.set(s * 0.6, 0, 0);
+    box(3, 3.51, 1.0, 0.8, 0.05, 1.9, 0.95); box(3, 3.51, 1.8, -1.3, 0.05, 0.6, 0.7);                                        // the door and a small window
+    box(1, 4.6, 0.35, -1.6, 0.8, 0.5, 2.6);
+  };
+  const CUBE = new THREE.BoxGeometry(1, 1, 1), offRoad = (x, z) => { const n = nearRoad(x, z); return !n || n.d > 10; };
+  const herds = PASTURES.map(p => {
+    mats = new Map();
+    const G = new THREE.Group(), members = [], n = p.kind === 'cattle' ? 6 + Math.floor(RN() * 5) : p.kind === 'goats' ? 8 + Math.floor(RN() * 6) : 12 + Math.floor(RN() * 10);
+    const breeds = { cattle: ['brown', 'brown', 'brown', 'simm', 'erin'], goats: ['gems', 'gems', 'blackneck', 'saanen'], sheep: ['white', 'white', 'blacknose', 'brown'] }[p.kind];
+    const main = breeds[Math.floor(RN() * breeds.length)];                                                                         // most of a herd is one breed, with a few others
+    for (let k = 0; k < n; k++) {
+      let x, z; for (let t = 0; t < 8; t++) { const a = RN() * 6.283, r = Math.sqrt(RN()) * p.r; x = p.x + Math.cos(a) * r; z = p.z + Math.sin(a) * r; if (offRoad(x, z)) break; }
+      const b = RN() < 0.75 ? main : breeds[Math.floor(RN() * breeds.length)];
+      const an = p.kind === 'cattle' ? cow(b) : p.kind === 'goats' ? goat(b) : sheep(b); an.vr = 2;
+      an.legs.forEach(l => bake(l)); bake(an.head); bake(an.neck, [an.head]); bake(an.C, [an.neck, ...an.legs]);
+      const m = { an, x, z, h: RN() * 6.283, sp: 0, state: RN() < 0.7 ? 'graze' : 'up', t: RN() * 8, speed: p.kind === 'cattle' ? 0.7 : 0.55, curious: RN() < 0.6 };
+      G.add(an.A); members.push(m);
+    }
+    for (const mt of mats.values()) mt.dispose();
+    if (p.kind !== 'sheep') { const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9); hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x)); }   // the hut stands on the far side of the pasture
+    scene.add(G);
+    return { ...p, G, members };
+  });
+  const turn = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const graze = (hd, m, dt) => {
+    const an = m.an, cp = camera.position, dx = cp.x - m.x, dz = cp.z - m.z, dist = Math.hypot(dx, dz);
+    if ((m.t -= dt) <= 0) {
+      const r = RN();
+      const a = RN() * 6.283, rr = Math.sqrt(RN()) * hd.r, tx = hd.x + Math.cos(a) * rr, tz = hd.z + Math.sin(a) * rr;
+      if (r < 0.22 && offRoad(tx, tz)) { m.tx = tx; m.tz = tz; m.state = 'walk'; m.t = 25; }
+      else { m.state = r < 0.78 ? 'graze' : 'up'; m.t = 3 + RN() * 9; }
+    }
+    let want = 0, pose = m.state === 'up' ? 'alert' : 'graze', look = 0;
+    if (m.state === 'walk') {
+      const ex = m.tx - m.x, ez = m.tz - m.z;
+      if (Math.hypot(ex, ez) < 0.6) { m.state = 'graze'; m.t = 4 + RN() * 6; } else { m.h += turn(Math.atan2(ex, ez) - m.h) * Math.min(1, dt * 1.5); want = m.speed; pose = 'move'; }
+    } else if (m.curious && dist < 40) { pose = 'alert'; look = Math.max(-1.2, Math.min(1.2, turn(Math.atan2(dx, dz) - m.h))); }      // the curious ones lift their heads and watch you go by
+    m.sp = ease(m.sp, want, dt * 2); m.x += Math.sin(m.h) * m.sp * dt; m.z += Math.cos(m.h) * m.sp * dt;
+    const L2 = an.o.L * 0.5, gf = meshH(m.x + Math.sin(m.h) * L2, m.z + Math.cos(m.h) * L2), gb = meshH(m.x - Math.sin(m.h) * L2, m.z - Math.cos(m.h) * L2);
+    an.A.position.set(m.x, (gf + gb) / 2, m.z); an.A.rotation.set(-Math.atan2(gf - gb, 2 * L2), m.h, 0);
+    animate(an, m.sp, pose, dt, look);
+  };
+  for (const hd of herds) for (const m of hd.members) graze(hd, m, 1);
+  if (herds.length) herdStep = dt => {
+    const cp = camera.position;
+    for (const hd of herds) { const d = Math.hypot(hd.x - cp.x, hd.z - cp.z); hd.G.visible = d < 900; if (d < 280) for (const m of hd.members) graze(hd, m, dt); }
+  };
+  st0.herds = herds.map(h => h.kind + ' ' + h.members.length);
   part(scene, SPH, 0x808080, 0, -900, 0, 0.01).frustumCulled = false; mats = new Map();     // a speck under the ground, so the animals' shader is compiled while the valley loads, not on the first sighting
 }
 
@@ -4734,7 +4863,7 @@ function stepXmas(dt) {
 }
 /* ---------- world sounds and music ----------
    Made in ElevenLabs (tools/make-sounds.mjs), kept in assets/sound/, and loaded only once their layer is turned on.
-   World sounds belong to places, not to a clock: a stream by one bend, cowbells in one meadow, a church far down the
+   World sounds belong to places, not to a clock: a stream by one bend, cowbells where the herds graze, a church far down the
    valley, sheep where the flocks are. Each is a short loop that gets louder as you ride up to it and sits on the side
    it is on, so the same sounds come round each lap in the same places, however fast you ride. Birdsong lies under it all
    and thins out in the rain. The Christmas ride keeps its own sounds, made in the browser; the switch covers those too.
@@ -4748,7 +4877,7 @@ const sndBuf = name => snd.bufs[name] ||= fetch(`assets/sound/${name}.mp3`).then
 const WORLD = XMAS || SEASON || ALPINE ? { bed: null, at: [] }
   : real && real.sounds ? real.sounds
   : real ? { bed: ['skylark', 0.15], at: [['church', 0.04, -1, 320, 620, 1]] }
-  : { bed: ['birds', 0.5], at: [['stream', 0.18, 1, 12, 130, 0.5], ['cowbells', 0.45, -1, 70, 300, 0.75], ['pines', 0.62, 1, 14, 150, 0.35], ['church', 0.85, -1, 320, 620, 1]] };
+  : { bed: ['birds', 0.5], at: [['stream', 0.18, 1, 12, 130, 0.5], ['pines', 0.62, 1, 14, 150, 0.35], ['church', 0.85, -1, 320, 620, 1]] };
 function startWorld() {
   const ac = audio.ac, bus = ac.createGain(); bus.gain.value = 0; bus.connect(ac.destination);
   const mk = (name, x, z, range, gain) => {
@@ -4758,6 +4887,7 @@ function startWorld() {
   };
   const list = WORLD.at.map(([name, f, side, off, range, gain]) => { const q = at(f * LEN, snd.spose); return mk(name, q.p.x + q.r.x * side * off, q.p.z + q.r.z * side * off, range, gain); });
   if (real) for (const [x, z] of (st.built.spots || []).slice(st.built.fields || 0).sort((a, b) => b[2] - a[2]).slice(0, 3)) list.push(mk('sheep', x, z, 190, 0.5));   // the three biggest flocks
+  if (WORLD.bed && !real) for (const p of PASTURES) list.push(p.kind === 'sheep' ? mk('sheep', p.x, p.z, 190, 0.5) : mk('cowbells', p.x, p.z, p.kind === 'cattle' ? 300 : 200, p.kind === 'cattle' ? 0.75 : 0.4));   // bells where the cattle and goats graze, bleating at the flocks
   snd.emit = { bus, list, bed: WORLD.bed && mk(WORLD.bed[0], 0, 0, 0, WORLD.bed[1]) };
   if (YEARLANE) snd.emit.year = [['spring', 0.5], ['summer', 0.45], ['autumn', 0.4], ['winter', 0.22]].map(([n, g]) => mk('season-' + n, 0, 0, 0, g));   // the lane: a sound for each season
 }
@@ -5289,7 +5419,7 @@ function tick() {
   if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
 
   stepPacer(dt);
-  if (wildStep) wildStep(dt);
+  if (wildStep) wildStep(dt); if (herdStep) herdStep(dt);
   stepGhost(dt);
   stepLap(dt);
   if (stepDay) stepDay(dt);
