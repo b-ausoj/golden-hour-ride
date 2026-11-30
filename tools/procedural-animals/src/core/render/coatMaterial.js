@@ -100,7 +100,7 @@
 //                  udder, lid rims, coronets). Species whose bare skin meets fur opt in.
 //                  matBorders (goat) answers the same bands by splitting each triangle through its edge
 //                  middles instead; a species picks one (with both set, flatMaterial applies)
-import { compatGLSL } from './compat.js';
+import { compatGLSL, SHADOW_PACKING } from './compat.js';
 import * as THREE from 'three';
 import { DQS_GLSL, DQS_ATTR_GLSL } from './dqs.js';
 
@@ -1217,7 +1217,7 @@ function dqsPatch(material, uniforms, key) {
 
 export function createShadowMaterials(uniforms) {
   return {
-    depth: dqsPatch(new THREE.MeshDepthMaterial(), uniforms, 'pa-dqs-depth'),
+    depth: dqsPatch(new THREE.MeshDepthMaterial({ depthPacking: SHADOW_PACKING }), uniforms, 'pa-dqs-depth'),
     distance: dqsPatch(new THREE.MeshDistanceMaterial(), uniforms, 'pa-dqs-distance'),
   };
 }
