@@ -2059,18 +2059,23 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
   st0.pines = spots.length;
   if (broad.length) {      // a rounded crown of leaf cards on a short trunk, shaded like a ball; it casts the leaves' shadow, not the cards'
     const [lc, lg] = canvas2d(256, 256);
-    for (let i = 0; i < 900; i++) {
-      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 118, l = 22 + rnd() * 46 | 0;
-      lg.fillStyle = `rgb(${l * 0.78 | 0},${l + 34},${l * 0.4 | 0})`; lg.beginPath(); lg.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.9, 5 + rnd() * 7, 3 + rnd() * 4, rnd() * 3.14, 0, 6.283); lg.fill();
+    const core = lg.createRadialGradient(128, 128, 20, 128, 128, 104); core.addColorStop(0, 'rgba(24,44,12,1)'); core.addColorStop(0.75, 'rgba(30,54,14,1)'); core.addColorStop(1, 'rgba(30,54,14,0)');
+    lg.fillStyle = core; lg.beginPath(); lg.arc(128, 128, 104, 0, 6.283); lg.fill();          // a dense core, so a crown has no holes through it
+    for (let i = 0; i < 2600; i++) {                                                          // and leaves over it, ragged at the edge, lit more toward the top
+      const a = rnd() * 6.283, r = Math.pow(rnd(), 0.6) * 122, y = 128 + Math.sin(a) * r * 0.92, l = (20 + rnd() * 50) * (1.25 - (y / 256) * 0.55) | 0;
+      lg.fillStyle = `rgb(${l * 0.78 | 0},${l + 30},${l * 0.38 | 0})`; lg.beginPath(); lg.ellipse(128 + Math.cos(a) * r, y, 4 + rnd() * 6, 2.5 + rnd() * 3.5, rnd() * 3.14, 0, 6.283); lg.fill();
     }
     const leaf = new THREE.CanvasTexture(lc); leaf.colorSpace = THREE.SRGBColorSpace; leaf.anisotropy = 4;
     const bp = [], bu = [], bn = [], bi = [], C = new V3(0, 7, 0);
     const quad = corners => { const b = bp.length / 3; corners.forEach(([x, y, z], k) => { bp.push(x, y, z); bu.push(k === 0 || k === 3 ? 0 : 1, k < 2 ? 0 : 1); const n = new V3(x, y + 1.5, z).sub(C).normalize(); bn.push(n.x, n.y, n.z); }); bi.push(b, b + 1, b + 2, b, b + 2, b + 3); };
-    for (const a of [0, 0.785, 1.571, 2.356]) { const cx = Math.cos(a) * 4.4, cz = Math.sin(a) * 4.4; quad([[-cx, 3.0, -cz], [cx, 3.0, cz], [cx, 11.2, cz], [-cx, 11.2, -cz]]); }
-    for (const y of [5.2, 7.4, 9.4]) quad([[-3.8, y, -3.8], [3.8, y, -3.8], [3.8, y, 3.8], [-3.8, y, 3.8]]);
+    // a crown of five lobes, each a few crossed cards and a flat one, so it is full and its outline uneven
+    for (const [ox, oy, oz, r] of [[0, 7.2, 0, 4.3], [2.1, 6.2, 0.8, 3.0], [-1.9, 6.6, -1.2, 3.1], [0.6, 8.9, -1.7, 2.8], [-0.8, 5.5, 2.0, 2.9]]) {
+      for (let k = 0; k < 3; k++) { const a = k * 1.047 + ox, cx = Math.cos(a) * r, cz = Math.sin(a) * r; quad([[ox - cx, oy - r, oz - cz], [ox + cx, oy - r, oz + cz], [ox + cx, oy + r, oz + cz], [ox - cx, oy + r, oz - cz]]); }
+      const h = r * 0.85; quad([[ox - h, oy, oz - h], [ox + h, oy, oz - h], [ox + h, oy, oz + h], [ox - h, oy, oz + h]]);
+    }
     const crown = new THREE.BufferGeometry(); crown.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3)); crown.setAttribute('uv', new THREE.Float32BufferAttribute(bu, 2)); crown.setAttribute('normal', new THREE.Float32BufferAttribute(bn, 3)); crown.setIndex(bi);
-    const fol = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ map: leaf, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9 }), broad.length);
-    fol.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf, alphaTest: 0.5 });
+    const fol = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ map: leaf, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.9 }), broad.length);
+    fol.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leaf, alphaTest: 0.4 });
     const stem = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 5.2, 6).translate(0, 2.6, 0), new THREE.MeshStandardMaterial({ color: 0x4a3c30, roughness: 1 }), broad.length);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
     broad.forEach(([x, y, z], i) => {
