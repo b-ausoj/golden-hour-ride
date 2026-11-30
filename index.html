@@ -132,7 +132,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="ctl">
   <button id="devbtn" aria-expanded="false" title="Connect your bike, and turn on voice control"><span class="dd" id="dd-trainer"></span><span class="dd" id="dd-voice"></span><span id="devlabel">Connect bike</span></button>
@@ -265,11 +265,11 @@ const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
 // Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
-// ?course=leckhampton or ?course=gotthard: a real road. Its file can also set the sun, the look of the land, the side of
+// ?course=leckhampton, gotthard or furka: a real road. Its file can also set the sun, the look of the land, the side of
 // the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
-const COURSE = (c => ['leckhampton', 'gotthard'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const COURSE = (c => ['leckhampton', 'gotthard', 'furka'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
-const DATA = 5;          // bump when the course files change, so browsers don't reuse an old copy
+const DATA = 6;          // bump when the course files change, so browsers don't reuse an old copy
 const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
 // What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
 const courseExtras = courseFiles && courseFiles[0].then(() => {
@@ -333,11 +333,12 @@ if (COURSE !== 'valley') {
     if (ix < 0 || iz < 0 || ix > g || iz > g) return false; const i = iz * (g + 1) + ix; return ((m[i >> 3] >> (i & 7)) & 1) === 1; }; };
   real.wood = real.mask(real.osm.woods); // is this spot mapped as woodland?
   real.rock = real.mask(real.osm.rock);  // mapped scree and bare rock
+  real.ice = real.osm.ice ? real.mask(real.osm.ice) : null;     // mapped glaciers
   real.lakes = (real.osm.lakes || []).map(l => { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const [x, z] of l.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); } return { ...l, box: [x0, x1, z0, z1] }; });
   $('credit').textContent = real.credit + ' ' + real.osm.credit;
 }
 const PEAKS = !!real && real.look === 'alps';      // a real mountain road: pines, bare rock and old snow, in place of English fields
-// A real pass can bring its ground from survey data (tools/build_gotthard_ortho.py): the colour from aerial photos, and the fine
+// A real pass can bring its ground from survey data (tools/build_pass_ortho.py): the colour from aerial photos, and the fine
 // relief and the turf-or-rock the 10 m mesh can't carry. Without them (or opened from disk) the ground is drawn as before.
 const GROUND = await (async () => {
   if (!PEAKS) return null;
@@ -425,7 +426,7 @@ const SCENERY = new URLSearchParams(location.search).get('scenery');
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
   const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = place === 'leckhampton' || place === 'gotthard' ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -771,6 +772,15 @@ tGeo.computeVertexNormals();
   }
   tGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
   tGeo.setAttribute('aMix', new THREE.BufferAttribute(tMix, 2));
+  if (PEAKS) {             // the mapped glaciers, blurred like the scree so the ice's edge frays into the moraine
+    const ice = new Float32Array(TW * TW), tmp = new Float32Array(TW * TW), B = 2;
+    if (real.ice) for (let k = 0; k < TW * TW; k++) ice[k] = real.ice(tPos[k * 3], tPos[k * 3 + 2]) ? 1 : 0;
+    for (let pass = 0; pass < 2 && real.ice; pass++) {
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = ix + d; if (j >= 0 && j < TW) { a += ice[iz * TW + j]; n++; } } tmp[iz * TW + ix] = a / n; }
+      for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) { let a = 0, n = 0; for (let d = -B; d <= B; d++) { const j = iz + d; if (j >= 0 && j < TW) { a += tmp[j * TW + ix]; n++; } } ice[iz * TW + ix] = a / n; }
+    }
+    tGeo.setAttribute('aIce', new THREE.BufferAttribute(ice, 1));
+  }
   // Relief that reads from far away: gullies darker, crests lighter, and ridges casting long shadows across distant slopes.
   const shade = new Float32Array(TW * TW);
   for (let iz = 0; iz < TW; iz++) for (let ix = 0; ix < TW; ix++) {
@@ -810,11 +820,12 @@ const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: img
 terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the steeps, snow up high; a second, larger sample hides the tiling
   s.uniforms.uRock = { value: rockMap }; s.uniforms.uSunAmt = uSunAmt;
   if (GROUND) { s.uniforms.uOrtho = { value: GROUND.ortho }; s.uniforms.uRelief = { value: GROUND.relief }; }
-  s.vertexShader = 'attribute vec2 aMix; attribute float aShade; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMix = aMix; vShade = aShade; vTP = position; vTN = normal;');
+  s.vertexShader = 'attribute vec2 aMix; attribute float aShade; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (PEAKS ? 'attribute float aIce; varying float vIce;\n' : '') + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vMix = aMix; vShade = aShade; vTP = position; vTN = normal;' + (PEAKS ? ' vIce = aIce;' : ''));
   if (GROUND) s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     { vec2 dg = (texture2D(uRelief, vTP.xz / ${TS.toFixed(1)} + 0.5).rg - 0.5) / 0.3;         // the 2 m survey's crags and gullies, on the 10 m mesh
       normal = normalize(normal + (viewMatrix * vec4(-dg.x, 0., -dg.y, 0.)).xyz); }`);
-  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (GROUND ? 'uniform sampler2D uOrtho, uRelief;\n' : '') + s.fragmentShader.replace('#include <map_fragment>', `
+  s.fragmentShader = 'uniform sampler2D uRock; uniform float uSunAmt; varying vec2 vMix; varying float vShade; varying vec3 vTP, vTN;\n' + (GROUND ? 'uniform sampler2D uOrtho, uRelief;\n' : '') + (PEAKS ? 'varying float vIce;\n' : '') + s.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.42, iceAmt);').replace('#include <map_fragment>', `
+    float iceAmt = 0.;
     vec3 gc = mix(texture2D(map, vMapUv).rgb, texture2D(map, vMapUv * 0.137).rgb, 0.15);
     gc = mix(gc, vec3(gc.g * 0.6, gc.g * 1.05, gc.g * 0.35), 0.4);                       // lean the bare ground toward the grass colour, so the meadow's edge doesn't show
     vec3 r1 = texture2D(uRock, vMapUv * 0.3).rgb, r2 = texture2D(uRock, vMapUv * 0.041).rgb, r3 = texture2D(uRock, vMapUv * 0.009).rgb;
@@ -847,6 +858,13 @@ terrainMat.onBeforeCompile = s => {      // grass on the flats, rock on the stee
         base = max(vec3(0.), mix(vec3(bl), base, 1.2)) * pow(bl, 0.2) * 0.8;          // the photos are toned for the eye: give back the depth of the colours
         float near = 1. - smoothstep(30., 700., distance(vTP, cameraPosition));
         base *= pow(mix(rd, gd, turf * (1. - steep)), 1.4 * (0.35 + 0.65 * near));
+        // A glacier: the photo's ice (its crevasses, dirt bands and meltwater), lifted toward the white of ice and cooled where
+        // it is clean, with none of the rock's grain; it shines a little in the low sun
+        iceAmt = smoothstep(0.25, 0.65, vIce + (m2 - 0.33) * 0.5);
+        float il = dot(oc, vec3(0.333)), clean = smoothstep(0.18, 0.5, il);
+        vec3 ic = mix(oc, vec3(il), 0.45) * mix(vec3(0.9, 0.88, 0.85), vec3(0.93, 0.98, 1.06), clean);
+        ic *= 0.55 + 0.75 * pow(il, 0.55);
+        base = mix(base, ic, iceAmt); snowAmt *= 1. - iceAmt;
         gc = rc = base; rockAmt = 0.;
       }` : ''}
     }` : ''}
@@ -961,6 +979,7 @@ if (ALPINE || PEAKS) {                                      // the glacier lake:
   for (let t = 0; t < 40000 && bn < NB; t++) {
     const i = Math.floor(rnd() * N), sd = rnd() < 0.5 ? -1 : 1, d = 7 + Math.pow(rnd(), 1.7) * 150, x = P[i].x + R[i].x * d * sd, z = P[i].z + R[i].z * d * sd;
     const nr = nearRoad(x, z); if (!nr || nr.d < 6.5) continue;
+    if (real && real.ice && real.ice(x, z)) continue;                                // not on the glaciers
     if (GROUND ? rnd() < GROUND.at(x, z)[3] * 0.85 : fbm(x / 55 + 11, z / 55 + 29, 3) < (PEAKS && real.rock(x, z) ? 0.38 : 0.5)) continue;     // in drifts, not evenly; thickest on the scree
     const y = meshH(x, z); if (ALPINE ? y < 46 : lakeAt(x, z) || real.wood(x, z)) continue;
     const sz = 0.25 + Math.pow(rnd(), 3) * 2.6;
@@ -2321,6 +2340,8 @@ if (XMAS) {
 if (real && real.osm.buildings.length) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new V3(0, 1, 0), sc = new V3(), ps = new V3(), col = new THREE.Color();
   const speck = (g, w, h, base, spread, n) => { for (let i = 0; i < n; i++) { const l = base + (rnd() - 0.5) * spread | 0; g.fillStyle = `rgba(${l},${l - 4},${l - 14},0.5)`; g.fillRect(rnd() * w, rnd() * h, 2 + rnd() * 5, 1 + rnd() * 2); } };
+  const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  if (!PEAKS) {             // English houses, seen only from a distance
   // one bay of wall with one window; repeated across each wall so windows are never cut in half
   const [wc, wg] = canvas2d(128, 128);
   wg.fillStyle = '#d9d2c2'; wg.fillRect(0, 0, 128, 128); speck(wg, 128, 128, 205, 50, 900);
@@ -2342,7 +2363,7 @@ if (real && real.osm.buildings.length) {
     -.5, 0, .5, .5, 0, .5, .25, 1, 0,     -.5, 0, .5, .25, 1, 0, -.25, 1, 0,
     -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
   hip.computeVertexNormals();
-  const B = real.osm.buildings, box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const B = real.osm.buildings;
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.8 });
   const walls = new THREE.InstancedMesh(box, wallMat, B.length), pitched = new THREE.InstancedMesh(hip, roofMat, B.length), flat = new THREE.InstancedMesh(box, roofMat, B.length);
   let np = 0, nf = 0, nw = 0;
@@ -2364,6 +2385,98 @@ if (real && real.osm.buildings.length) {
   });
   walls.count = nw; pitched.count = np; flat.count = nf;
   for (const m of [walls, pitched, flat]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+  }
+
+  // A pass's buildings, from their mapped footprints and heights: hotels and houses of plaster on a stone plinth, with a row of
+  // shuttered windows to each storey counted down from the eaves; barns and huts of larch boards; all under roofs of grey stone slabs.
+  if (PEAKS && real.osm.houses) {
+    const HS = real.osm.houses, STOREY = 3.0, BAY = 3.4;
+    const tex = (c, aniso) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || MAX_ANISO; return t; };
+    // one bay of one storey: 256 px across 3.4 m, 256 px up 3 m
+    const [pc, pg] = canvas2d(256, 256);
+    pg.fillStyle = '#ece7dc'; pg.fillRect(0, 0, 256, 256); speck(pg, 256, 256, 228, 26, 2600);
+    for (let i = 0; i < 40; i++) { pg.fillStyle = `rgba(120,110,95,${0.03 + rnd() * 0.04})`; pg.fillRect(rnd() * 256, 0, 2 + rnd() * 6, 256); }      // streaks where the rain runs down
+    const wx = 98, ww = 60, wy = 70, wh = 112;
+    pg.fillStyle = 'rgba(60,50,40,0.25)'; pg.fillRect(wx - 3, wy - 3, ww + 6, wh + 8);                                                       // the reveal's shadow
+    const gl = pg.createLinearGradient(0, wy, 0, wy + wh); gl.addColorStop(0, '#5d6a78'); gl.addColorStop(0.45, '#1d242c'); gl.addColorStop(1, '#2a3038');
+    pg.fillStyle = '#f4f1ea'; pg.fillRect(wx, wy, ww, wh); pg.fillStyle = gl; pg.fillRect(wx + 5, wy + 5, ww - 10, wh - 10);
+    pg.fillStyle = '#f4f1ea'; pg.fillRect(wx + ww / 2 - 2, wy, 4, wh); pg.fillRect(wx, wy + wh * 0.38, ww, 4);                                 // mullion and transom
+    pg.fillStyle = '#d8d2c4'; pg.fillRect(wx - 8, wy + wh, ww + 16, 7);                                                                       // the sill
+    for (const sx of [wx - 34, wx + ww + 4]) {                                                                                                 // shutters, folded back
+      pg.fillStyle = '#3e5a3e'; pg.fillRect(sx, wy - 2, 30, wh + 4);
+      pg.fillStyle = 'rgba(0,0,0,0.28)'; for (let y = wy + 4; y < wy + wh; y += 6) pg.fillRect(sx + 3, y, 24, 2);
+      pg.fillStyle = 'rgba(255,255,255,0.12)'; pg.fillRect(sx, wy - 2, 30, 3);
+    }
+    // larch boards, weathered dark, with a small window
+    const [bc, bg] = canvas2d(256, 256);
+    for (let x = 0; x < 256; x += 16) { const l = 52 + rnd() * 22 | 0; bg.fillStyle = `rgb(${l + 18},${l},${l - 16})`; bg.fillRect(x, 0, 16, 256); bg.fillStyle = 'rgba(0,0,0,0.45)'; bg.fillRect(x, 0, 2, 256); }
+    for (let i = 0; i < 500; i++) { bg.fillStyle = `rgba(20,12,6,${0.1 + rnd() * 0.2})`; bg.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 6 + rnd() * 30); }
+    bg.fillStyle = '#c9c2b2'; bg.fillRect(110, 90, 40, 46); bg.fillStyle = '#1c2026'; bg.fillRect(114, 94, 32, 38);
+    // grey stone slabs, laid in courses up the roof
+    const [sc_, sg_] = canvas2d(256, 256);
+    sg_.fillStyle = '#4a4a48'; sg_.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 32) for (let x = -((y / 32) % 2) * 20; x < 256; x += 30 + rnd() * 22) {
+      const l = 82 + rnd() * 40 | 0, w = 26 + rnd() * 24; sg_.fillStyle = `rgb(${l},${l},${l - 4})`; sg_.fillRect(x, y + rnd() * 3, w, 30);
+      sg_.fillStyle = 'rgba(0,0,0,0.35)'; sg_.fillRect(x, y + 27, w, 4); sg_.fillStyle = `rgba(150,140,100,${rnd() * 0.25})`; sg_.fillRect(x + rnd() * w * 0.5, y + 4, w * 0.4, 12);     // the slab's shadow, and lichen
+    }
+    const scale = (bayW, bayH, wall) => s => {      // the texture repeated by the metre on each instance, a storey to a row counted down from the top
+      s.vertexShader = 'varying float vBy, vTop, vEdge, vH; varying vec2 vWp;\n' + (wall ? 'attribute float aH;\n' : '') + s.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
+        vH = ${wall ? 'aH' : '99.'};
+        vTop = 9.; vEdge = 9.; vWp = vec2(0.);
+        #ifdef USE_INSTANCING
+          float sx = length(instanceMatrix[0].xyz), sy = length(instanceMatrix[1].xyz), sz = length(instanceMatrix[2].xyz), fw = abs(normal.x) > 0.5 ? sz : sx;
+          ${wall ? `vMapUv = vec2(uv.x * max(1., floor(fw / ${bayW.toFixed(1)} + 0.5)), 1. + (uv.y - 1.) * sy / ${bayH.toFixed(1)});
+          vBy = position.y * sy; vTop = (1. - position.y) * sy; vEdge = min(uv.x, 1. - uv.x) * fw; vWp = vec2(uv.x * fw, vBy);` : `vMapUv = uv * vec2(sx / ${bayW.toFixed(1)}, length(vec2(sz * 0.5, sy)) / ${bayH.toFixed(1)}); vBy = 9.;`}
+        #endif`);
+      if (wall) s.fragmentShader = 'varying float vBy, vTop, vEdge, vH; varying vec2 vWp;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        { float hh = fract(sin(dot(floor(vWp * vec2(0.35, 0.5)), vec2(12.9898, 78.233))) * 43758.5453), h2 = fract(sin(dot(floor(vWp * vec2(1.3, 0.9)), vec2(39.3, 11.7))) * 43758.5453);
+          diffuseColor.rgb *= 0.9 + 0.1 * hh * (0.6 + 0.4 * h2);                                         // patches of older and newer plaster
+          diffuseColor.rgb *= mix(0.72, 1., smoothstep(0.15, 1.4, vTop));                                // in the shadow of the eaves
+          diffuseColor.rgb *= mix(0.8, 1., smoothstep(0., 0.5, vEdge));                                  // and at the corners
+          diffuseColor.rgb *= mix(vec3(0.74, 0.7, 0.64), vec3(1.), smoothstep(1.2, 2.6, vBy));          // splashed up from the ground
+          if (vBy < 1.3 || vTop > vH) diffuseColor.rgb = vec3(0.42, 0.41, 0.39) * (0.8 + 0.4 * fract(sin(dot(floor(vMapUv * vec2(9., 3.)), vec2(12.9898, 78.233))) * 43758.5453))     // a plinth of rough granite, and the foundations where the ground falls away
+            * mix(0.75, 1., smoothstep(0., 0.5, vEdge));
+        }`);
+    };
+    const mat = (map, rough, bw, bh, wall, key) => { const m = new THREE.MeshStandardMaterial({ map, roughness: rough }); m.onBeforeCompile = scale(bw, bh, wall); m.customProgramCacheKey = () => key; return m; };
+    const plaster = mat(tex(pc), 0.92, BAY, STOREY, true, 'house-plaster'), boards = mat(tex(bc), 0.95, 3.0, 3.0, true, 'house-boards');
+    const slabs = mat(tex(sc_), 0.85, 1.6, 1.6, false, 'house-slabs'), gableMat = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+    const slope = new THREE.BufferGeometry();       // a gabled roof's two slopes: eaves along x at z = ±0.5, ridge at the top
+    slope.setAttribute('position', new THREE.Float32BufferAttribute([-.5, 0, .5, .5, 0, .5, .5, 1, 0, -.5, 0, .5, .5, 1, 0, -.5, 1, 0, .5, 0, -.5, -.5, 0, -.5, -.5, 1, 0, .5, 0, -.5, -.5, 1, 0, .5, 1, 0], 3));
+    slope.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2)); slope.computeVertexNormals();
+    const gable = new THREE.BufferGeometry();       // and its two gable ends
+    gable.setAttribute('position', new THREE.Float32BufferAttribute([.5, 0, .5, .5, 0, -.5, .5, 1, 0, -.5, 0, -.5, -.5, 0, .5, -.5, 1, 0], 3)); gable.computeVertexNormals();
+    const hipG = new THREE.BufferGeometry();        // a hipped roof: four slopes up to a short ridge
+    hipG.setAttribute('position', new THREE.Float32BufferAttribute([
+      -.5, 0, -.5, -.25, 1, 0, .25, 1, 0,   -.5, 0, -.5, .25, 1, 0, .5, 0, -.5,
+      -.5, 0, .5, .5, 0, .5, .25, 1, 0,     -.5, 0, .5, .25, 1, 0, -.25, 1, 0,
+      -.5, 0, -.5, -.5, 0, .5, -.25, 1, 0,   .5, 0, .5, .5, 0, -.5, .25, 1, 0], 3));
+    hipG.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: 12 }, () => [0, 0, 1, 0, 0.5, 1]).flat(), 2)); hipG.computeVertexNormals();
+    const n = HS.length, wallH = new Float32Array(n), barnH = new Float32Array(n);     // each building's own height: below it, down a slope, is its stone foundation
+    const wallG = box.clone(), barnG = box.clone(); wallG.setAttribute('aH', new THREE.InstancedBufferAttribute(wallH, 1)); barnG.setAttribute('aH', new THREE.InstancedBufferAttribute(barnH, 1));
+    const walls = new THREE.InstancedMesh(wallG, plaster, n), barns = new THREE.InstancedMesh(barnG, boards, n);
+    const roofs = new THREE.InstancedMesh(slope, slabs, n), hips = new THREE.InstancedMesh(hipG, slabs, n), flats = new THREE.InstancedMesh(box, slabs, n), ends = new THREE.InstancedMesh(gable, gableMat, n);
+    const cnt = { w: 0, b: 0, r: 0, h: 0, f: 0, e: 0 };
+    HS.forEach(([x, z, w, d, ang, h, roof, kind]) => {
+      const c = Math.cos(ang), sn = Math.sin(ang);
+      let lo = 1e9, hi = -1e9;
+      for (const [u, v] of [[0, 0], [w / 2, d / 2], [w / 2, -d / 2], [-w / 2, d / 2], [-w / 2, -d / 2]]) { const y = meshH(x + u * c - v * sn, z + u * sn + v * c); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      q.setFromAxisAngle(up, -ang);
+      const wood = kind === 0 && w * d < 70 && h < 6;
+      const into = wood ? barns : walls, k = wood ? cnt.b++ : cnt.w++;
+      into.setMatrixAt(k, m4.compose(ps.set(x, lo - 0.4, z), q, sc.set(w, h + hi - lo + 0.4, d))); (wood ? barnH : wallH)[k] = h;
+      into.setColorAt(k, wood ? col.setHSL(0.07, 0.25, 0.42 + rnd() * 0.12) : kind === 2 ? col.setRGB(1, 1, 1) : col.setHSL(0.11 + rnd() * 0.03, 0.12 + rnd() * 0.2, 0.84 + rnd() * 0.1));
+      const slate = col.setHSL(0.08, 0.04, 0.5 + rnd() * 0.12), rh = Math.min(6, d * 0.38);
+      if (roof === 1) {
+        roofs.setMatrixAt(cnt.r, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 1.0, rh, d + 1.1))); roofs.setColorAt(cnt.r++, slate);
+        ends.setMatrixAt(cnt.e, m4.compose(ps.set(x, hi + h, z), q, sc.set(w, rh * d / (d + 1.1), d))); ends.setColorAt(cnt.e++, wood ? col.setHSL(0.07, 0.25, 0.4) : col.setHSL(0.11, 0.15, 0.86));
+      } else if (roof === 2) { hips.setMatrixAt(cnt.h, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 1.0, rh, d + 1.0))); hips.setColorAt(cnt.h++, slate); }
+      else { flats.setMatrixAt(cnt.f, m4.compose(ps.set(x, hi + h, z), q, sc.set(w + 0.3, 0.3, d + 0.3))); flats.setColorAt(cnt.f++, slate); }
+    });
+    walls.count = cnt.w; barns.count = cnt.b; roofs.count = cnt.r; hips.count = cnt.h; flats.count = cnt.f; ends.count = cnt.e;
+    for (const m of [walls, barns, roofs, hips, flats, ends]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; scene.add(m); }
+    st0.houses = cnt;
+  }
 
   // hedges and dry-stone walls, laid in short pieces that follow the ground
   const [hc, hg] = canvas2d(64, 64); hg.fillStyle = '#263a17'; hg.fillRect(0, 0, 64, 64);
@@ -3625,9 +3738,9 @@ st.sleigh = () => audio && xmas ? sleighBy() : 'No sound yet'; st.church = () =>
 addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
 
 /* ---------- ride ---------- */
-const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0 };      // photo mode: where the still camera stands and looks
+const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face)
 const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
-const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3();
+const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
 
 // Rider and bike together, for every speed in the game: yours, the pacer's and the lap targets'.
 const WEIGHT_KEY = 'golden-hour-ride-weight', BIKE_KG = 8;     // the rider's weight, kept in this browser; ?weight= sets it for one visit
@@ -4005,7 +4118,9 @@ function tick() {
   if (pinesNear) pinesNear(camera.position);
   camera.position.y += PH.h;
   look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += PH.look;
+  if (PH.at) look.set(PH.at[0], meshH(PH.at[0], PH.at[1]) + 20, PH.at[1]);
   camera.lookAt(look);
+  if (PH.yaw) camera.rotateOnWorldAxis(up0, PH.yaw);
   camera.rotateZ(-lean);
   const fov = PH.fov || 62 + Math.min(st.v, 20) * 0.75;
   if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
