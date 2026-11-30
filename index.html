@@ -4444,7 +4444,8 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 /* ---------- ride ---------- */
 const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null, cam: QS.has('cam') ? QS.get('cam').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face, and how far above its ground, 20 m unless given; cam: x,z to stand at instead of on the road)
 const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : RW / 2 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
-const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
+const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), lookDir = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
+st.cam = camera;                                       // for testing
 
 // Rider and bike together, for every speed in the game: yours, the pacer's and the lap targets'.
 const WEIGHT_KEY = 'golden-hour-ride-weight', BIKE_KG = 8;     // the rider's weight, kept in this browser; ?weight= sets it for one visit
@@ -4457,6 +4458,22 @@ let RIDER_KG = (() => {
 // power over speed, counted down to a walking pace, so a steep climb at low power settles at the speed it would outside.
 // Above 54 km/h the rider feathers the brakes, so a descent does not run away.
 const rideForce = (watts, v, slope) => watts / Math.max(v, 0.5) - MASS * 9.81 * (slope + 0.004) - 0.5 * 1.2 * 0.32 * v * v - (v > 15 ? MASS * 0.5 * (v - 15) : 0);
+// A rider slows for a tight bend: no faster than takes it at 3.2 m/s² across the bike, braking at up to 3 m/s² before it.
+// (A 6 m hairpin: 16 km/h; a 15 m bend: 25 km/h.) VCAP is that speed at each point of the road.
+const VCAP = (() => {
+  const c = new Float32Array(N), K = 4, wrap = i => ONEWAY ? Math.min(N - 1, Math.max(0, i)) : (i % N + N) % N;
+  for (let i = 0; i < N; i++) {
+    const a = P[wrap(i - K)], b = P[i], d = P[wrap(i + K)];
+    const ab = Math.hypot(b.x - a.x, b.z - a.z), bd = Math.hypot(d.x - b.x, d.z - b.z), ad = Math.hypot(d.x - a.x, d.z - a.z);
+    const cr = Math.abs((b.x - a.x) * (d.z - a.z) - (b.z - a.z) * (d.x - a.x));
+    c[i] = cr > 1e-6 ? Math.sqrt(3.2 * ab * bd * ad / (2 * cr)) : 99;
+  }
+  const step = LEN / N;
+  for (let pass = 0; pass < (ONEWAY ? 1 : 2); pass++) for (let i = N - 1; i >= 0; i--) { const j = i + 1 < N ? i + 1 : ONEWAY ? -1 : 0; if (j >= 0) c[i] = Math.min(c[i], Math.sqrt(c[j] * c[j] + 2 * 3 * step)); }
+  return c;
+})();
+const vcapAt = s => VCAP[Math.min(N - 1, Math.max(0, Math.floor((ONEWAY ? s : ((s % LEN) + LEN) % LEN) / LEN * N)))];
+const corner = (v, s, dt) => { const c = vcapAt(s); return v > c ? Math.max(c, v - 4 * dt) : v; };
 
 /* ---------- pacer: a computer rider who holds a steady power on the same road ----------
    The pacer is kept as a gap in metres from you (plus = up the road), so skipping along the course carries them with you.
@@ -4530,7 +4547,7 @@ function stepPacer(dt) {
     // a friendly pacer eases to just over half power while you are more than 20 seconds behind
     const want = pacer.wait && pacer.secs > 20 ? pacer.watts * 0.55 : pacer.watts;
     pacer.pw += (want - pacer.pw) * Math.min(1, dt * 1.5);
-    pacer.v = Math.max(0.5, pacer.v + rideForce(pacer.pw, pacer.v, pp.t.y) / MASS * dt);
+    pacer.v = corner(Math.max(0.5, pacer.v + rideForce(pacer.pw, pacer.v, pp.t.y) / MASS * dt), rideS(st.s + pacer.gap), dt);
     pacer.gap += (pacer.v - st.v) * dt;
     pacer.secs = pacer.gap > 0 ? pacer.gap / Math.max(st.v, 1.5) : pacer.gap / Math.max(pacer.v, 1.5);
     pacer.crank += dt * Math.PI * 2 * 85 / 60; pacer.pedal();
@@ -4629,7 +4646,7 @@ const levelTable = watts => {
     let p = 0, t = 0, next = 0;
     while (p < LAPLEN) {
       while (next < LN && p >= next * LSTEP) T[next++] = t;
-      v = Math.max(0.5, v + rideForce(watts, v, slopes[Math.min(LN, Math.round(p / LSTEP))]) / MASS * 0.1);
+      v = corner(Math.max(0.5, v + rideForce(watts, v, slopes[Math.min(LN, Math.round(p / LSTEP))]) / MASS * 0.1), rideS(START + p), 0.1);
       p += v * 0.1; t += 0.1;
     }
     T[LN] = t;
@@ -4789,7 +4806,7 @@ function tick() {
   st.power += (st.target - st.power) * Math.min(1, dt * 3);
   at(st.s, pose);
   const v = st.v;
-  st.v = Math.max(0.5, v + rideForce(st.power, v, pose.t.y) / MASS * dt);
+  st.v = corner(Math.max(0.5, v + rideForce(st.power, v, pose.t.y) / MASS * dt), st.s, dt);
   if (SCENERY !== null) {
     st.v = v + (5 - v) * Math.min(1, dt);                 // a steady 18 km/h, whatever the gradient
     scene_t += dt;
@@ -4811,10 +4828,10 @@ function tick() {
   grade += (pose.t.y * 100 - grade) * Math.min(1, dt * 2);
 
   // camera: follow the lane, look down the road, lean into bends, rock with the pedals
-  at(st.s, pose); at(st.s + 9, ahead); at(st.s + 4, probe);
+  at(st.s, pose); at(st.s + Math.min(9, Math.max(5, st.v * 1.1)), ahead); at(st.s + 4, probe);       // look about a second down the road: closer in a slow bend
   uMeadow.value.set(pose.p.x + pose.t.x * 78, pose.p.z + pose.t.z * 78);      // most of the meadow sits in front of you
   const kappa = -(pose.t.z * probe.t.x - pose.t.x * probe.t.z) / 4;
-  lean += (Math.atan(st.v * st.v * kappa / 9.81) * 0.55 - lean) * Math.min(1, dt * 3);
+  lean += (Math.max(-0.17, Math.min(0.17, Math.atan(st.v * st.v * kappa / 9.81) * 0.35)) - lean) * Math.min(1, dt * 3);     // the head leans far less than the bike, 10 degrees at most
   const effort = Math.min(1, st.power / 300);
   phase += dt * Math.PI * 2 * (st.power > 5 ? 60 + Math.min(40, st.power / 8) : 0) / 60;
   const sway = Math.sin(phase);
@@ -4823,6 +4840,9 @@ function tick() {
   if (PH.cam) camera.position.set(PH.cam[0], meshH(PH.cam[0], PH.cam[1]), PH.cam[1]);
   camera.position.y += PH.h;
   look.copy(ahead.p).addScaledVector(ahead.r, LANE); look.y += PH.look;
+  { const d = look.sub(camera.position).normalize();               // the head turns smoothly: it follows the road's way ahead a beat behind, never snapping
+    if (lookDir.lengthSq() === 0 || STILL || (lookDir.dot(d) < 0.5)) lookDir.copy(d); else lookDir.lerp(d, Math.min(1, dt * 7)).normalize();
+    look.copy(camera.position).addScaledVector(lookDir, 10); }
   if (PH.at) look.set(PH.at[0], meshH(PH.at[0], PH.at[1]) + (PH.at[2] ?? 20), PH.at[1]);
   camera.lookAt(look);
   if (PH.yaw) camera.rotateOnWorldAxis(up0, PH.yaw);
