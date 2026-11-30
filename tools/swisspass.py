@@ -36,6 +36,35 @@ def router(points, name):
     url = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving/' + ';'.join(f'{lon},{lat}' for lat, lon in points) + '?overview=full&geometries=geojson'
     return [(lat, lon) for lon, lat in json.loads(get(url, name))['routes'][0]['geometry']['coordinates']]
 
+ROADS = ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'service', 'primary_link', 'secondary_link', 'tertiary_link')
+
+def road_router(points, bbox, name):
+    """The shortest way through these (lat, lon) points on the mapped roads alone: no paths, tracks or steps, which the
+    bicycle router takes as short cuts up a pass's hairpins. bbox: (lat0, lon0, lat1, lon1) to fetch the roads in."""
+    import heapq
+    ways = overpass('[out:json][timeout:180];way["highway"~"^(%s)$"](%s);out geom;' % ('|'.join(ROADS), ','.join(map(str, bbox))), name)
+    key = lambda p: (round(p['lat'], 7), round(p['lon'], 7))
+    nbr = {}
+    for w in ways:
+        g = [key(p) for p in w['geometry']]
+        for a, b in zip(g, g[1:]):
+            d = math.dist(to_lv95(*a), to_lv95(*b)); nbr.setdefault(a, []).append((b, d)); nbr.setdefault(b, []).append((a, d))
+    nodes = list(nbr)
+    snap = lambda q: min(nodes, key=lambda n: (n[0] - q[0]) ** 2 + ((n[1] - q[1]) * 0.69) ** 2)
+    out = []
+    for a, b in zip(points, points[1:]):
+        a, b = snap(a), snap(b); dist, prev, heap = {a: 0}, {}, [(0, a)]
+        while heap:
+            d, n = heapq.heappop(heap)
+            if n == b: break
+            if d > dist[n]: continue
+            for m, w in nbr[n]:
+                if d + w < dist.get(m, 1e18): dist[m] = d + w; prev[m] = n; heapq.heappush(heap, (d + w, m))
+        path = [b]
+        while path[-1] != a: path.append(prev[path[-1]])
+        out += path[::-1][1 if out else 0:]
+    return out
+
 # ---- Swiss grid (LV95) from WGS84 and back: swisstopo's approximate formulas, good to about a metre
 def to_lv95(lat, lon):
     p, l = (lat * 3600 - 169028.66) / 10000, (lon * 3600 - 26782.5) / 10000

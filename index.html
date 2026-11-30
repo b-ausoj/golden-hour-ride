@@ -132,7 +132,7 @@
   <div id="h-ghost" hidden><b id="h-ggap">0 s</b><span>ghost</span></div>
 </div>
 <div id="place"><button id="course" title="Choose where to ride. Changing place reloads the ride." aria-expanded="false">Course</button>
-  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="seasons">The Four Seasons</button></div>
+  <div id="places" hidden><button data-p="alps">Alps</button><button data-p="leckhampton">Leckhampton Hill</button><button data-p="gotthard">Gotthard Pass</button><button data-p="furka">Furka Pass</button><button data-p="grimsel">Grimsel Pass</button><button data-p="scheidegg_grindelwald">Grosse Scheidegg from Grindelwald</button><button data-p="scheidegg_meiringen">Grosse Scheidegg from Meiringen</button><button data-p="seasons">The Four Seasons</button></div>
 </div>
 <div id="ctl">
   <button id="devbtn" aria-expanded="false" title="Connect your bike, and turn on voice control"><span class="dd" id="dd-trainer"></span><span class="dd" id="dd-voice"></span><span id="devlabel">Connect bike</span></button>
@@ -265,11 +265,11 @@ const loadOpt = src => loadImg(src).catch(() => null);
 const TEX = ['asphalt_02_diff_2k', 'asphalt_02_nor_gl_2k', 'leafy_grass_diff_2k', 'leafy_grass_nor_gl_1k', 'rock_face_03_diff_1k', 'gravel_ground_01_diff_1k'];
 const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0, 0, 1, 1); g.getImageData(0, 0, 1, 1); return true; } catch (e) { return false; } };
 // Every download starts here, together, so they arrive side by side and while the land is being built, not one after another.
-// ?course=leckhampton, gotthard, furka or grimsel: a real road. Its file can also set the sun, the look of the land, the side of
+// ?course=leckhampton, gotthard, furka, grimsel, scheidegg_grindelwald or scheidegg_meiringen: a real road. Its file can also set the sun, the look of the land, the side of
 // the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
-const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
+const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
-const DATA = 7;          // bump when the course files change, so browsers don't reuse an old copy
+const DATA = 8;          // bump when the course files change, so browsers don't reuse an old copy
 const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
 // What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
 const courseExtras = courseFiles && courseFiles[0].then(() => {
@@ -426,7 +426,7 @@ const SCENERY = new URLSearchParams(location.search).get('scenery');
 // when the page loads, so choosing either reloads; weather changes at once. Only the Alps has a Christmas so far.
 {
   const PLACE = real ? COURSE : YEARLANE ? 'seasons' : 'alps', LOOK = XMAS ? 'christmas' : 'summer', list = $('places');
-  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
+  const go = (place, look) => { location.search = ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen'].includes(place) ? '?course=' + place : place === 'seasons' ? '?season=' + (look in YEAR ? look : 'autumn') : look === 'christmas' ? '?theme=christmas' : ''; };
   const YEAR = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
   for (const b of list.children) {
     if (b.dataset.p === PLACE) { b.classList.add('on'); $('course').textContent = b.textContent + ' ▾'; }
@@ -612,6 +612,7 @@ function nearRoad(x, z) {
 
 // Tunnels (a pass's course lists them, in metres along the road). Over one the ground keeps the mountain's own shape, and a
 // lined tube carries the road through it, standing a little way out of the hillside at each end, as a portal does.
+const RW = real && real.roadHalf || 3.5;                     // half the road's width: a course can bring a narrow one
 const TUBE = { w: 5.0, wall: 4.6, vault: 2.5, ext: 12 };      // half its width, the height of its walls, the rise of its vault, how far it stands out (m)
 const TUN = real && real.tunnels ? real.tunnels.map(([a, b]) => [Math.round(a / LEN * N), Math.round(b / LEN * N)]) : [];
 const TUN_EXT = Math.round(TUBE.ext / (LEN / N));
@@ -731,11 +732,11 @@ function meshH(x, z) {
   st0.dug = [];                 // samples lowered, pass by pass: the last should be 0
   for (let pass = 0; pass < 5; pass++) {
     let moved = 0;
-    for (let i = 0; i < N; i++) for (let o = -4.2; o <= 4.21; o += 0.7) {
+    for (let i = 0; i < N; i++) for (let o = -RW - 0.7; o <= RW + 0.71; o += 0.7) {
       if (TUN.length && inTun(i, 2)) break;                                                          // through a tunnel the mountain stays
       const x = P[i].x + R[i].x * o, z = P[i].z + R[i].z * o, a = Math.abs(o), nr = nearRoad(x, z);
       if (!nr || Math.min(Math.abs(nr.i - i), N - Math.abs(nr.i - i)) > 8) continue;
-      const over = meshH(x, z) - (P[i].y - (a > 3.5 ? 0.72 * (a - 3.5) / 3.3 : 0) - 0.06);       // the road, and the verge falling away from it
+      const over = meshH(x, z) - (P[i].y - (a > RW ? 0.72 * (a - RW) / 3.3 : 0) - 0.06);       // the road, and the verge falling away from it
       if (over <= 0) continue;
       const fx = (x + TS / 2) / TC, fz = (z + TS / 2) / TC, ix = Math.min(TG - 1, Math.max(0, Math.floor(fx))), iz = Math.min(TG - 1, Math.max(0, Math.floor(fz)));
       const k0 = iz * TW + ix, tri = fx - ix + fz - iz <= 1 ? [k0, k0 + TW, k0 + 1] : [k0 + TW + 1, k0 + TW, k0 + 1];      // as meshH splits the cell
@@ -1092,8 +1093,8 @@ function asphaltTex() {
     g.stroke();
   }
   g.fillStyle = 'rgba(224,220,206,0.92)';              // paint
-  g.fillRect(36, 0, 16, Hh); g.fillRect(972, 0, 16, Hh); g.fillRect(505, 0, 14, Hh / 3);
-  for (let i = 0; i < 6000; i++) {                     // worn paint
+  if (!(real && real.unmarked)) { g.fillRect(36, 0, 16, Hh); g.fillRect(972, 0, 16, Hh); g.fillRect(505, 0, 14, Hh / 3); }     // a narrow mountain road has no lines
+  if (!(real && real.unmarked)) for (let i = 0; i < 6000; i++) {                     // worn paint
     const s = 1 + rnd() * 3;
     g.fillStyle = 'rgba(72,72,76,0.7)'; g.fillRect([36, 972, 505][i % 3] + rnd() * 16, rnd() * Hh, s, s * (1 + rnd() * 3));
   }
@@ -1129,7 +1130,7 @@ function wetTex() {   // roughness: mostly damp, with glassy standing water in t
 }
 const asphaltMap = asphaltTex();
 const asphaltNormal = imgTex(imgAsphaltN); asphaltNormal.repeat.set(7 / 3, 4);
-const road = new THREE.Mesh(strip(-3.5, 0, 3.5, 0, 0, 1, TILES, i => !surfAt[i]),
+const road = new THREE.Mesh(strip(-RW, 0, RW, 0, 0, 1, TILES, i => !surfAt[i]),
   new THREE.MeshStandardMaterial({ map: asphaltMap, roughnessMap: wetTex(), roughness: 1, metalness: 0, normalMap: asphaltNormal, normalScale: new THREE.Vector2(1.2, 1.2), envMapIntensity: 1 }));
 road.receiveShadow = true;
 scene.add(road);
@@ -1160,9 +1161,9 @@ const roads = [road.material];        // every road surface, for the weather to 
 // The tunnels' tubes: a raised walk each side, walls painted pale to head height, a vault of sprayed concrete with a lamp
 // every 14 m along its crown, and a portal at each end where the tube stands out of the hillside.
 if (TUN.length) {
-  const W = TUBE.w, WL = TUBE.wall, VA = TUBE.vault, prof = [[-3.45, -0.05, 0.5], [-3.45, 0.2, 0.5], [-W, 0.2, 0.5], [-W, 0.2, 0.9], [-W, 3.0, 0.9], [-W, 3.0, 0.42]];
+  const W = TUBE.w, WL = TUBE.wall, VA = TUBE.vault, prof = [[-RW + 0.05, -0.05, 0.5], [-RW + 0.05, 0.2, 0.5], [-W, 0.2, 0.5], [-W, 0.2, 0.9], [-W, 3.0, 0.9], [-W, 3.0, 0.42]];
   for (let k = 0; k <= 14; k++) { const t = Math.PI * (1 - k / 14); prof.push([W * Math.cos(t), WL + VA * Math.sin(t), 0.36]); }
-  prof.splice(6, 0, [-W, WL, 0.42]); prof.push([W, 3.0, 0.42], [W, 3.0, 0.9], [W, 0.2, 0.9], [W, 0.2, 0.5], [3.45, 0.2, 0.5], [3.45, -0.05, 0.5]);
+  prof.splice(6, 0, [-W, WL, 0.42]); prof.push([W, 3.0, 0.42], [W, 3.0, 0.9], [W, 0.2, 0.9], [W, 0.2, 0.5], [RW - 0.05, 0.2, 0.5], [RW - 0.05, -0.05, 0.5]);
   const [cc, cg] = canvas2d(256, 256);          // sprayed concrete, 4 m to the tile
   cg.fillStyle = '#8d8a84'; cg.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 2600; i++) { const l = 110 + (rnd() - 0.5) * 70 | 0; cg.fillStyle = `rgba(${l},${l - 3},${l - 8},0.35)`; cg.beginPath(); cg.arc(rnd() * 256, rnd() * 256, 1 + rnd() * 6, 0, 7); cg.fill(); }
@@ -1236,7 +1237,7 @@ if (st0.sett) {
   const SETT_M = 2.5, maps = [settTex(), imgTex(imgSettN), imgTex(imgSettA)];
   for (const t of maps) t.repeat.set(7 / SETT_M, 1);
   // Each stretch of setts gets its own vertices, with v counted from a whole tile, so the texture stays sharp kilometres from the start.
-  const g = strip(-3.5, 0, 3.5, 0, 0, 1, LEN / SETT_M, i => surfAt[i]).toNonIndexed(), uv = g.attributes.uv;
+  const g = strip(-RW, 0, RW, 0, 0, 1, LEN / SETT_M, i => surfAt[i]).toNonIndexed(), uv = g.attributes.uv;
   for (let t = 0; t < uv.count; t += 3) { const b = Math.floor(Math.min(uv.getY(t), uv.getY(t + 1), uv.getY(t + 2))); for (let k = t; k < t + 3; k++) uv.setY(k, uv.getY(k) - b); }
   const mat = new THREE.MeshStandardMaterial({ map: maps[0], normalMap: maps[1], normalScale: new THREE.Vector2(1.3, 1.3), aoMap: maps[2], aoMapIntensity: 0.7, roughnessMap: maps[2], roughness: 1, metalness: 0, envMapIntensity: 1 });
   mat.onBeforeCompile = s => {
@@ -1276,7 +1277,7 @@ function shoulderTex() {
 litterize(road.material, 'road'); snowify(road.material, 'road');
 const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
 litterize(shoulderMat, 'ground'); snowify(shoulderMat, 'ground');
-for (const g of [strip(-6.8, -0.72, -3.5, 0.005, 1, 0, LEN / 5), strip(3.5, 0.005, 6.8, -0.72, 0, 1, LEN / 5)]) {
+for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5)]) {
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
 
@@ -1348,11 +1349,11 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
   const build = c0 => {
     const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
     for (let k = 0; k < COUNT; k++) {
-      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, d = 3.55 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
+      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, d = RW + 0.05 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
       const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
       let y = meshH(x, z);
-      if (d < 6.8) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - 3.5) / 3.3);
-      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1), onRoad = PEAKS && nearRoad(x, z).d < 3.7;
+      if (d < RW + 3.3) y = Math.max(y, P[i].y + T[i].y * j - 0.72 * (d - RW) / 3.3);
+      const tall = (0.28 + rnd() * 0.5 + (d > 5 ? rnd() * 0.25 : 0)) * (ALPINE ? 0.8 : 1), onRoad = PEAKS && nearRoad(x, z).d < RW + 0.2;
       ps.set(x, y - 0.03, z); q.setFromAxisAngle(up, rnd() * 6.283); sc.set(0.5 + rnd() * 0.5, tall, 0.5 + rnd() * 0.5); if (onRoad) sc.setScalar(0);
       if (GROUND?.tuft) {       // mountain turf: knee-high at most, coloured like the ground it grows from, and sparse where the photos show rock
         const [gr, gg, gb, turf] = GROUND.look(x, z), m = GROUND.tuft.mean, v = 0.8 + rnd() * 0.4, lr = (gr + gg + gb) / (m[0] + m[1] + m[2]);
@@ -1372,11 +1373,11 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
       const sm = new THREE.InstancedMesh(scat.geo, scat.mat, nn), nv = new V3(), q2 = new THREE.Quaternion();
       for (let k = 0; k < nn; k++) {
         const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, onRoad = rnd() < scat.road, j = (rnd() - 0.5) * 1.5;
-        const d = onRoad ? Math.pow(rnd(), 0.4) * 3.5 : 3.4 + Math.pow(rnd(), scat.pow) * 12.5;
+        const d = onRoad ? Math.pow(rnd(), 0.4) * RW : RW - 0.1 + Math.pow(rnd(), scat.pow) * 12.5;
         const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
         let y = P[i].y + T[i].y * j; nv.set(0, 1, 0);
-        if (d > 6.8) { y = meshH(x, z); nv.set(meshH(x - 1.5, z) - meshH(x + 1.5, z), 3, meshH(x, z - 1.5) - meshH(x, z + 1.5)).normalize(); }
-        else if (d > 3.5) { y = Math.max(meshH(x, z), y - 0.72 * (d - 3.5) / 3.3); nv.set(R[i].x * side * 0.218, 1, R[i].z * side * 0.218).normalize(); }
+        if (d > RW + 3.3) { y = meshH(x, z); nv.set(meshH(x - 1.5, z) - meshH(x + 1.5, z), 3, meshH(x, z - 1.5) - meshH(x, z + 1.5)).normalize(); }
+        else if (d > RW) { y = Math.max(meshH(x, z), y - 0.72 * (d - RW) / 3.3); nv.set(R[i].x * side * 0.218, 1, R[i].z * side * 0.218).normalize(); }
         const sz = scat.size[0] + rnd() * (scat.size[1] - scat.size[0]);
         ps.set(x, y + scat.lift + rnd() * 0.012 + (scat.road && d > 3.6 ? 0.1 : 0), z); q.setFromUnitVectors(up, nv).multiply(q2.setFromAxisAngle(up, rnd() * 6.283)); sc.set(sz, 1, sz);
         sm.setMatrixAt(k, m4.compose(ps, q, sc));
@@ -1978,6 +1979,15 @@ let pinesNear = null;          // keeps the full-detail pines round the rider up
     if (!real && y > (ALPINE ? 232 + 30 * (forest - 0.5) : 240)) continue;
     if (ALPINE && (y < 46 || Math.abs(meshH(x + 4, z) - meshH(x - 4, z)) + Math.abs(meshH(x, z + 4) - meshH(x, z - 4)) > 10.5)) continue;          // no trees in the lakes or on the cliffs
     spots.push([x, y, z]);
+  }
+  if (real && PEAKS) {     // spread over the whole map the woods are thin; along the road they close in, as a forest does, thinning away from it
+    for (let k = 0; k < N * 7; k++) {
+      const i = rnd() * N | 0, side = rnd() < 0.5 ? -1 : 1, d = 11 + Math.pow(rnd(), 1.6) * 190, j = (rnd() - 0.5) * 3;
+      const x = P[i].x - T[i].z * side * d + T[i].x * j, z = P[i].z + T[i].x * side * d + T[i].z * j;       // (R is a random number here: across the road from its tangent)
+      if (!real.wood(x, z) || built.has(cellKey(x, z))) continue;
+      const nr = nearRoad(x, z); if (nr && nr.d < 11) continue;
+      spots.push([x, meshH(x, z), z]);
+    }
   }
   const which = spots.map(() => vr() * folGeos.length | 0), count = folGeos.map((_, v) => which.filter(w => w === v).length);
   const fols = (LOD ? farGeos : folGeos).map((g, v) => new THREE.InstancedMesh(g, pineMat(LOD ? 'far' : 'all'), count[v])), filled = count.map(() => 0);
@@ -2937,6 +2947,82 @@ if (real && real.osm.buildings.length) {
       hip(slate, -13, 13, -9.1, 6.3, 9.4, 4.0, 0.7, mat('#e6e3dc'));
     };
     LANDMARKS['Hôtel Grimselblick'].door = [0, -10];
+
+    // timber walls: boards running up the wall, darker in their joints, a few weathered darker
+    const boards = (g, x, y, w, h, base, bw = 0.2) => { for (let xx = x; xx < x + w; xx += bw) { rect(g, tone(base, R(0.85, 1.12)), xx, y, bw, h); rect(g, 'rgba(0,0,0,0.33)', xx, y, 0.02, h); } };
+    const logs = (g, x, y, w, h, base) => { for (let yy = y; yy < y + h; yy += 0.24) { rect(g, tone(base, R(0.86, 1.1)), x, yy, w, 0.24); rect(g, 'rgba(0,0,0,0.38)', x, yy + 0.21, w, 0.03); rect(g, tone(base, 1.18, 0.4), x, yy, w, 0.03); } };
+    const shingles = (g, x, y, w, h, base) => { rect(g, tone(base, 0.7), x, y, w, h); for (let r = 0, yy = y; yy < y + h; r++, yy += 0.11) for (let xx = x - (r % 2) * 0.05; xx < x + w; xx += 0.1) { rect(g, tone(base, R(0.82, 1.12)), xx + 0.008, yy, 0.085, 0.1); rect(g, 'rgba(0,0,0,0.25)', xx + 0.008, yy + 0.085, 0.085, 0.015); } };
+    const chaletRoof = tiled(2, (g, m) => { rect(g, '#3e3530', 0, 0, m, m); for (let r = 0, y = 0; y < m; r++, y += 0.16) for (let x = -(r % 2) * 0.1; x < m; x += 0.2) { g.fillStyle = tone('#5a4c42', R(0.75, 1.15)); g.fillRect(x + 0.01, y + 0.01, 0.18, 0.15); } }, { rough: 0.85 });
+
+    LANDMARKS['Hotel Wetterhorn'] = () => {     // under the Wetterhorn at the foot of the climb: a broad chalet of pale larch, its gable over the road, and an older dark one behind
+      const LARCH = '#c48748', ws = { frame: '#f0e9db', shutters: null, box: true, sill: '#8a5a32' };
+      box4(-4.9, 15.7, -8, 6.9, 9.4, (g, f) => {
+        boards(g, 0, 0, f.L, f.H, LARCH, 0.16); plaster(g, 0, f.Y(3.2), f.L, f.H, '#ebe6dc'); rect(g, '#7f7a72', 0, f.Y(0.4), f.L, f.H); eaves(g, f, 1.6, 0.45);
+        for (let i = 0; i < 2; i++) rect(g, tone(LARCH, 0.6), 0, f.Y(6.3 + i * 3.1), f.L, 0.12);        // the floors' beams
+        for (const c of spaced(f.L, 1.9)) { win(g, c, f.Y(5.5), 1.2, 1.4, ws); win(g, c, f.Y(8.6), 1.2, 1.4, ws); }
+        for (const c of spaced(f.L, 3.0)) win(g, c, f.Y(2.7), 2.0, 2.0, { frame: '#efe9dc', bars: [] });
+        if (f.side === '+u') { for (const c of spaced(f.L * 0.5, 1.5)) win(g, f.L * 0.25 + c, f.Y(11.6), 0.95, 1.2, ws); text(g, 'HOTEL WETTERHORN', f.L / 2, f.Y(10.0), 0.5, '#3a2414', { spacing: 0.08 }); }
+      }, ['-u'], { '+u': 4.6 });
+      gable(chaletRoof, -4.9, 15.7, -8, 6.9, 9.4, 4.6, 1.4, 0, 1.8, mat('#7a4f2c'));
+      box4(-15.7, -4.9, -6.3, 15.2, 8.0, (g, f) => {
+        logs(g, 0, 0, f.L, f.H, '#5c3b24'); plaster(g, 0, f.Y(2.8), f.L, f.H, '#e8e3d8'); eaves(g, f, 1.4, 0.45);
+        for (const c of spaced(f.L, 2.0)) { win(g, c, f.Y(5.3), 0.9, 1.2, { frame: '#f0e9db', shutters: 'board', sc: '#2f5a33', box: true }); win(g, c, f.Y(2.3), 0.9, 1.3, { frame: '#f0e9db' }); }
+      }, [], { '-v': 4.4, '+v': 4.4 });
+      across(() => gable(chaletRoof, -6.3, 15.2, -15.7, -4.9, 8.0, 4.4, 1.3, 1.2, 1.2, mat('#3a2616')));
+    };
+    LANDMARKS['Hotel Wetterhorn'].door = [17, 0];
+
+    LANDMARKS['Berghotel Grosse Scheidegg'] = () => {     // at the top: walls of grey shingles on a white plinth, red shutters, a gabled roof and a little porch
+      const ws = { frame: '#f3f1ec', shutters: 'board', sc: '#b4261c', sill: '#e8e5de' };
+      box4(-9.5, 9.5, -8.3, 6, 8.6, (g, f) => {
+        shingles(g, 0, 0, f.L, f.H, '#9a979b'); plaster(g, 0, f.Y(1.9), f.L, f.H, '#efede8'); eaves(g, f, 0.9, 0.3);
+        for (const c of spaced(f.L, 2.3)) { win(g, c, f.Y(4.0), 0.95, 1.4, ws); win(g, c, f.Y(7.0), 0.95, 1.4, ws); win(g, c, f.Y(1.6), 0.9, 0.9, { ...ws, shutters: null }); }
+        if (f.side[1] === 'u') for (const c of [f.L / 2 - 1.3, f.L / 2 + 1.3]) win(g, c, f.Y(10.3), 0.9, 1.3, ws);
+        if (f.side === '-v') { rect(g, '#f3f1ec', f.L * 0.62, f.Y(8.1), 3.4, 0.9); text(g, 'Berghotel', f.L * 0.62 + 1.7, f.Y(7.72), 0.32, '#3a3a3a'); text(g, 'GR. SCHEIDEGG', f.L * 0.62 + 1.7, f.Y(7.35), 0.32, '#3a3a3a'); }
+      }, [], { '-u': 5.0, '+u': 5.0 });
+      gable(tiled(2, seams('#5c5e62', 0.4), { rough: 0.7 }), -9.5, 9.5, -8.3, 6, 8.6, 5.0, 0.7, 0.6, 0.6, mat('#e8e5de'));
+      box4(-12.6, -9.5, -5, 1.5, 3.2, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#efede8'); if (f.side === '-u') win(g, f.L / 2, f.Y(2.3), 1.0, 2.1, { frame: '#6b4a2e', bars: [] }); }, ['+u'], { '-u': 1.6 });
+      gable(tiled(2, seams('#5c5e62', 0.4), { rough: 0.7 }), -12.6, -9.5, -5, 1.5, 3.2, 1.6, 0.4, 0.4, 0, mat('#e8e5de'));
+    };
+    LANDMARKS['Berghotel Grosse Scheidegg'].door = [10, -9];
+
+    LANDMARKS['Hotel Rosenlaui'] = () => {     // 1904 in the woods by the gorge: cream walls with teal shutters, three gables and two corner towers, balconies of iron
+      const TOP = 13.6, ws = { frame: '#f3efe6', shutters: 'louver', sc: '#3f8a86', sill: '#e9e3d6', sw: 0.1, surround: '#f6f2ea' };
+      const face = (g, f) => {
+        plaster(g, 0, 0, f.L, f.H, '#efe8cf'); eaves(g, f, 1.0, 0.25);
+        for (const h of [3.6, 6.8, 10.0]) rect(g, '#f7f3ea', 0, f.Y(h + 0.2), f.L, 0.2);
+        rect(g, '#d9b56a', 0, f.Y(3.3), f.L, 0.5);                                                   // the awnings along the ground floor
+        for (let x = 0; x < f.L; x += 0.5) rect(g, x % 1 < 0.5 ? '#c99a4a' : '#e8cf8e', x, f.Y(3.3), 0.25, 0.5);
+        for (const c of spaced(f.L, 2.3)) { win(g, c, f.Y(2.7), 1.2, 2.2, { frame: '#e9e3d6', bars: [] }); for (const r of [4.3, 7.5, 10.7, 13.9]) if (r + 1.6 < f.top || Math.abs(c - f.L / 2) < 2.5 || f.side[1] === 'v') win(g, c, f.Y(r + 1.6), 1.0, 1.6, ws); }
+        if (f.side === '+v') { rect(g, '#1f5a3a', f.L / 2 - 2.6, f.Y(13.55), 5.2, 0.6); text(g, 'HOTEL ROSENLAUI', f.L / 2, f.Y(13.08), 0.4, '#e9cf6a', { spacing: 0.04 }); }
+      };
+      box4(-11, 11, -6.1, 6.1, TOP, face);
+      hip(slate, -11, 11, -6.1, 6.1, TOP, 4.4, 0.5, mat('#f3efe6'));
+      for (const [u, hw] of [[-6.2, 2.0], [0, 2.5], [6.2, 2.0]]) {           // the bays under the front's three gables, rising through the roof
+        wall([u - hw, 6.35], [u + hw, 6.35], TOP + 1.2, (g, f) => { face(g, { ...f, side: 'bay' }); win(g, f.L / 2, f.Y(16.6), 0.8, 1.0, ws); }, hw * 1.1);
+        across(() => gable(slate, 2, 6.7, u - hw, u + hw, TOP + 1.2, hw * 1.1, 0.25, 0, 0.35, mat('#f3efe6')));
+      }
+      for (const u of [-10.2, 10.2]) {                                      // the corner towers, under steep pyramids with a finial
+        box4(u - 1.4, u + 1.4, 3.3, 6.5, TOP + 2.0, (g, f) => { plaster(g, 0, 0, f.L, f.H, '#efe8cf'); for (const r of [4.3, 7.5, 10.7, 13.9]) win(g, f.L / 2, f.Y(r + 1.6), 0.9, 1.6, ws); });
+        hip(slate, u - 1.4, u + 1.4, 3.3, 6.5, TOP + 2.0, 3.0, 0.3, mat('#f3efe6'));
+        add(mat('#2f3236', 0.5), new THREE.CylinderGeometry(0.03, 0.05, 1.2, 6).translate(u, TOP + 5.6, 4.9));
+      }
+      for (const r of [4.3, 7.5, 10.7]) for (const u of [-6.2, 0, 6.2]) balcony(mat('#e9e3d6'), u, 6.35, 0, 1, r - 0.1, 3.0, 0.7);
+    };
+    LANDMARKS['Hotel Rosenlaui'].door = [0, 8];
+
+    LANDMARKS['Schwarzwaldalp'] = () => {     // the chalet hotel at the head of the valley: ochre timber over a white ground floor, red shutters, deep eaves
+      const WOOD = '#c99a55', ws = { frame: '#f2eee5', shutters: 'board', sc: '#b02a20', box: true };
+      box4(-8.6, 8.8, -6.7, 4.6, 6.6, (g, f) => {
+        boards(g, 0, 0, f.L, f.H, WOOD, 0.18); plaster(g, 0, f.Y(3.1), f.L, f.H, '#efebe3'); eaves(g, f, 1.4, 0.4);
+        for (const c of spaced(f.L, 2.2)) { win(g, c, f.Y(5.6), 1.0, 1.3, ws); win(g, c, f.Y(2.5), 1.0, 1.4, { ...ws, box: false }); }
+        if (f.side[1] === 'u') win(g, f.L / 2, f.Y(8.6), 0.9, 1.1, ws);
+        if (f.side === '-v') { rect(g, '#b02a20', f.L / 2 - 2.3, f.Y(3.4), 4.6, 0.36); text(g, 'Chalet-Hotel Schwarzwaldalp', f.L / 2, f.Y(3.12), 0.22, '#f4efe4'); }
+      }, [], { '-u': 3.4, '+u': 3.4 });
+      gable(chaletRoof, -8.6, 8.8, -6.7, 4.6, 6.6, 3.4, 1.4, 1.3, 1.3, mat('#6a4424'));
+      for (const u of [-4, 0, 4]) balcony(mat('#8a5a32'), u, -6.7, 0, -1, 3.45, 3.0, 0.8);
+    };
+    LANDMARKS['Schwarzwaldalp'].door = [0, -8];
 
     for (const h of real.osm.houses) {
       const model = LANDMARKS[h[8]]; if (!model) continue;
@@ -4308,7 +4394,7 @@ addEventListener('pointerdown', startAudio); addEventListener('keydown', startAu
 
 /* ---------- ride ---------- */
 const QS = new URLSearchParams(location.search), STILL = QS.has('still'), PH = { h: +QS.get('camh') || 1.52, look: QS.has('looky') ? +QS.get('looky') : 0.3, fov: +QS.get('fov') || 0, yaw: THREE.MathUtils.degToRad(+QS.get('yaw') || 0), at: QS.has('lookat') ? QS.get('lookat').split(',').map(Number) : null, cam: QS.has('cam') ? QS.get('cam').split(',').map(Number) : null };      // photo mode: where the still camera stands and looks (yaw: degrees to the left; lookat: x,z of a point to face, and how far above its ground, 20 m unless given; cam: x,z to stand at instead of on the road)
-const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : 1.75 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
+const KEEP = real && real.drive === 'right' ? 1 : -1, LANE = STILL ? 0 : RW / 2 * KEEP, clock = new THREE.Clock();     // ride on the left, or on the right where the country does
 const pose = mkPose(), ahead = mkPose(), probe = mkPose(), look = new V3(), sunNdc = new V3(), fwd = new V3(), up0 = new V3(0, 1, 0);
 
 // Rider and bike together, for every speed in the game: yours, the pacer's and the lap targets'.

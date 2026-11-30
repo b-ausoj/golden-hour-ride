@@ -26,7 +26,9 @@ KEY = sys.argv[1]
 # peaks and the sun low enough to leave the north slopes in deep shadow. Furka: the square spans three cantons, flown in
 # different years; 2023 (no old snow, the glacier as it is now) covers the road and most of the rest, 2018 the corners.
 # Grimsel: 2023, flown with the sun highest, covers the top and the Valais side; 2018 the Haslital below; 2021 anything left.
-FLIGHT = {'gotthard': ['2018'], 'furka': ['2023', '2018'], 'grimsel': ['2023', '2018', '2021']}
+# Grosse Scheidegg, both sides: 2024, under the Wetterhorn's shadow least and free of cloud; 2018 the corners.
+FLIGHT = {'gotthard': ['2018'], 'furka': ['2023', '2018'], 'grimsel': ['2023', '2018', '2021'],
+          'scheidegg_grindelwald': ['2024', '2018'], 'scheidegg_meiringen': ['2024', '2018']}
 YEARS = sys.argv[2].split(',') if len(sys.argv) > 2 else FLIGHT.get(KEY, [])
 OUT, RELIEF, PX = f'assets/{KEY}_ortho.jpg', f'assets/{KEY}_relief.jpg', 4096      # 11.2 km in 4096 pixels: 2.7 m a pixel
 STAC = 'https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swissimage-dop10/items'
@@ -68,7 +70,10 @@ keys = [(i, j) for i in range(math.floor(W0 / 1000), math.ceil(E1 / 1000)) for j
 full = sorted(y for y, t in urls.items() if all('%d-%d' % k in t for k in keys))
 which = {k: next((y for y in YEARS if '%d-%d' % k in urls.get(y, {})), None) for k in keys}
 print('SWISSIMAGE tiles:', len(keys), '; flights covering them all:', full, '; using', {y: sum(v == y for v in which.values()) for y in YEARS})
-if None in which.values(): sys.exit('flights %s leave %d tiles uncovered' % (YEARS, sum(v is None for v in which.values())))
+gaps = [k for k in keys if which[k] is None]          # no flight has them (a square's far corner can stray off the survey): filled with the land's colour
+if len(gaps) > len(keys) // 20 or any(abs((i + 0.5) * 1000 - cE) < size / 4 and abs((j + 0.5) * 1000 - cN) < size / 4 for i, j in gaps):
+    sys.exit('flights %s leave %d tiles uncovered' % (YEARS, len(gaps)))
+if gaps: print('tiles no flight covers, filled in:', len(gaps))
 def load(ky):
     (k, y) = ky
     return k, y, np.asarray(Image.open(get(urls[y]['%d-%d' % k], 'swissimage_%d-%d_%s.tif' % (k[0], k[1], y))).convert('RGB'))
@@ -78,9 +83,10 @@ fy = np.zeros(mos.shape[:2], np.uint8)                                          
 both = [k for k in keys if which[k] == YEARS[0] and all('%d-%d' % k in urls.get(y, {}) for y in YEARS[1:])]
 gains = {}
 with ThreadPoolExecutor(6) as ex:
-    for (i, j), y, im in ex.map(load, [(k, which[k]) for k in keys]):
+    for (i, j), y, im in ex.map(load, [(k, which[k]) for k in keys if which[k]]):
         mos[(j1 - 1 - j) * 500:(j1 - j) * 500, (i - i0) * 500:(i - i0 + 1) * 500] = im      # row 0 is the north edge
         fy[(j1 - 1 - j) * 500:(j1 - j) * 500, (i - i0) * 500:(i - i0 + 1) * 500] = YEARS.index(y)
+    for i, j in gaps: mos[(j1 - 1 - j) * 500:(j1 - j) * 500, (i - i0) * 500:(i - i0 + 1) * 500] = np.median(mos[::50, ::50].reshape(-1, 3), 0)
     # a later flight's colour, matched to the first's over the tiles both cover (another summer, another camera)
     def lin_(a): f = a.astype(np.float32) / 255; return np.where(f <= 0.04045, f / 12.92, ((f + 0.055) / 1.055) ** 2.4)
     for y in YEARS[1:]:
