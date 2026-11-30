@@ -269,7 +269,7 @@ const readable = img => { try { const [, g] = canvas2d(1, 1); g.drawImage(img, 0
 // the road you ride on, and where the ride starts; a course with a finish is ridden one way, from start to finish.
 const COURSE = (c => ['leckhampton', 'gotthard', 'furka', 'grimsel', 'scheidegg_grindelwald', 'scheidegg_meiringen', 'rapperswil'].includes(c) ? c : 'valley')(new URLSearchParams(location.search).get('course'));
 const addScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = res; s.onerror = () => rej(new Error('missing ' + src)); document.head.append(s); });   // not async: they run in the order added
-const DATA = 8;          // bump when the course files change, so browsers don't reuse an old copy
+const DATA = 9;          // bump when the course files change, so browsers don't reuse an old copy
 const courseFiles = COURSE === 'valley' ? null : [addScript(`assets/${COURSE}.js?v=${DATA}`), addScript(`assets/${COURSE}_osm.js?v=${DATA}`).catch(() => {})];     // buildings, woods and hedges are optional
 // What a course needs besides: its aerial photos and relief for a real pass, and the scanned setts where it is paved with them.
 const courseExtras = courseFiles && courseFiles[0].then(() => {
