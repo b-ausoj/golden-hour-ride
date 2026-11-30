@@ -2585,125 +2585,36 @@ if (XMAS) {
   };
 }
 
-/* ---------- wildlife (the Alps): once in a while an animal at the roadside, or crossing the road ahead ----------
-   What you meet depends on how high the road is. Down in the valley: roe deer, red deer, foxes and brown hares. Higher up:
-   chamois, mountain hares and marmots. Ibex and ptarmigan only up on the pass. At Christmas the mountain hares and the
-   ptarmigan are white, the chamois dark, and the marmots asleep. A sighting comes every few kilometres; ?wildlife=often
-   brings them every hundred metres or so, for checking. Runtime randomness only (Math.random), so the built world is unchanged. */
+/* ---------- wildlife and alp farms (the Alps) ----------
+   Wildlife: once in a while an animal at the roadside, or crossing the road ahead. What you meet depends on how high the
+   road is. Down in the valley: roe deer, red deer, foxes and brown hares. Higher up: chamois, mountain hares and marmots.
+   Ibex and ptarmigan only up on the pass. At Christmas the mountain hares and the ptarmigan are white, the deer and chamois
+   in their winter coats, and the marmots asleep. A sighting comes every few kilometres; ?wildlife=often brings them every
+   hundred metres or so, for checking. Alp farms: on each pasture (PASTURES) a herd of Swiss cattle, goats or sheep grazes.
+   The animals are procedural (tools/procedural-animals, bundled into assets/animals.js by tools/build-animals.sh): each is
+   built in a worker when it is first needed, then walks, grazes and runs by itself; here we only steer it. Runtime
+   randomness only (Math.random), so the built world is unchanged. */
 let wildStep = null, wildGo = null, wildNow = null, herdStep = null;
 if (!real && !SEASON) {
-  const RN = Math.random, OFTEN = new URLSearchParams(location.search).get('wildlife') === 'often', WINTER = XMAS;
-  const SPH = new THREE.SphereGeometry(1, 14, 10), CYL = new THREE.CylinderGeometry(1, 1, 1, 8), LEG = new THREE.CylinderGeometry(1, 0.6, 1, 8), NECK = new THREE.CylinderGeometry(0.62, 1, 1, 8), CONE = new THREE.ConeGeometry(1, 1, 8);
-  let mats = new Map();                                     // the materials of whatever is in view now, so it can fade in and out as one
-  const mat = c => mats.get(c) || mats.set(c, new THREE.MeshStandardMaterial({ color: c, roughness: 1, alphaHash: true })).get(c);
-  const part = (to, geo, c, x, y, z, sx, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat(c)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz); m.castShadow = m.receiveShadow = true; to.add(m); return m; };
-  const grp = (to, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); to.add(g); return g; };
-  const Y1 = new V3(0, 1, 0), dv = new V3();
-  const stick = (to, a, b, r, c) => { dv.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); const len = dv.length(), m = part(to, CYL, c, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, r, len, r); m.quaternion.setFromUnitVectors(Y1, dv.divideScalar(len)); return m; };
-  const tine = (to, pts, r0, r1, c) => { for (let i = 1; i < pts.length; i++) stick(to, pts[i - 1], pts[i], r0 + (r1 - r0) * i / (pts.length - 1), c); };
-  const leg = (to, x, y, z, len, r, c, c2, hoof) => {
-    const g = grp(to, x, y, z);
-    part(g, SPH, c, 0, -len * 0.1, 0, r * 2.1, len * 0.22, r * 2.6);                                   // the thigh or forearm, where the leg meets the body
-    part(g, LEG, c, 0, -len * 0.3, 0, r * 1.5, len * 0.62, r * 1.5); part(g, LEG, c2 ?? c, 0, -len * 0.77, 0, r * 0.85, len * 0.48, r * 0.85);
-    if (hoof) part(g, SPH, hoof, 0, -len + r * 0.45, r * 0.15, r * 0.6, r * 0.55, r * 0.85);
-    return g;
-  };
-  const eyes = (h, x, y, z, r = 0.012) => { for (const s of [-1, 1]) part(h, SPH, 0x0d0b0a, s * x, y, z, r); };
+  const RN = Math.random, OFTEN = new URLSearchParams(location.search).get('wildlife') === 'often', WINTER = XMAS, SEAS = WINTER ? 'winter' : 'summer';
+  const lib = import('./assets/animals.js').then(L => { L.setWorkerFactory(() => new Worker('assets/animals-worker.js')); return L; });
+  lib.catch(e => console.warn('ride: no animals', e));
+  const make = (sp, o) => lib.then(L => L.createAnimal(sp, { quality: 'low', ground, ...o }).catch(() => L.createAnimal(sp, { quality: 'low', ground, ...o, worker: false })))
+    .then(a => { scene.add(a.object); return a; });
+  const fr = new THREE.Frustum(), fm = new THREE.Matrix4(), fs = new THREE.Sphere(new V3(), 2.5);
+  const inView = a => { fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); fr.setFromProjectionMatrix(fm); fs.center.copy(a.position); return fr.intersectsSphere(fs); };
 
-  // one four-legged animal facing +z on y = 0. The body pivots at the hind legs, so it can rock as it bounds, or sit up.
-  const quad = o => {
-    const A = new THREE.Group(), { L, bw, bh, lg } = o; A.rotation.order = 'YXZ';
-    const B = grp(A, 0, lg, -L * 0.32), C = grp(B, 0, -lg, L * 0.32);
-    part(C, SPH, o.c, 0, lg + bh * 0.04, 0, bw * 0.85, bh * 0.8, L * 0.36);                 // the barrel
-    part(C, SPH, o.c, 0, lg + bh * 0.04, L * 0.25, bw * 0.95, bh * 1.06, L * 0.26);        // a deep chest under the shoulders
-    part(C, SPH, o.c, 0, lg + bh * 0.14, -L * 0.27, bw, bh * 0.92, L * 0.24);              // the haunches
-    if (o.belly) part(C, SPH, o.belly, 0, lg - bh * 0.36, L * 0.02, bw * 0.74, bh * 0.52, L * 0.36);
-    if (o.rump) part(C, SPH, o.rump, 0, lg + bh * 0.2, -L * 0.46, bw * 0.62, bh * 0.56, L * 0.06);
-    if (o.stripe) part(C, SPH, o.stripe, 0, lg + bh * 0.86, 0, bw * 0.28, bh * 0.16, L * 0.34);  // the dark line down the back
-    const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => leg(C, sx * bw * 0.55, lg, sz * L * 0.3, lg, o.lr, (sz < 0 && o.lcH) || (o.lc ?? o.c), o.lc2, o.hoof));
-    const neck = grp(C, 0, lg + bh * 0.5, L * 0.36); neck.rotation.order = 'YXZ';
-    part(neck, NECK, o.nc ?? o.c, 0, o.nl * 0.5, 0, o.nr, o.nl * 1.05, o.nr * 0.9);
-    const head = grp(neck, 0, o.nl, 0); o.head(head); if (o.more) o.more(C); if (o.neck) o.neck(neck);
-    return { A, B, C, legs, neck, head, o, ph: RN(), k: 0, tilt: o.n0, hp: 0, yaw: 0, sit: 0, fly: 0, alt: 0 };
-  };
-  // a bird on the ground: body, folded wings that open to fly, a bobbing head
-  const bird = o => {
-    const A = new THREE.Group(); A.rotation.order = 'YXZ'; const B = grp(A, 0, 0, 0), C = grp(B, 0, 0, 0);
-    part(C, SPH, o.c, 0, 0.14, 0, 0.095, 0.085, 0.15); part(C, SPH, o.belly, 0, 0.11, 0.03, 0.085, 0.07, 0.125);
-    part(C, SPH, o.tail, 0, 0.17, -0.15, 0.06, 0.018, 0.065, -0.25);
-    const wings = [-1, 1].map(s => { const w = grp(C, s * 0.08, 0.18, 0.02); part(w, SPH, o.wing, s * 0.06, 0, -0.02, 0.075, 0.016, 0.115); return w; });
-    const legs = [-1, 1].map(s => leg(C, s * 0.035, 0.07, 0.02, 0.07, 0.01, 0xf2f1ec));
-    const neck = grp(C, 0, 0.19, 0.1); neck.rotation.order = 'YXZ'; part(neck, SPH, o.c, 0, 0.03, 0, 0.045, 0.055, 0.045);
-    const head = grp(neck, 0, 0.07, 0.01);
-    part(head, SPH, o.hc ?? o.c, 0, 0, 0, 0.045, 0.042, 0.05); part(head, CONE, 0x161412, 0, -0.008, 0.055, 0.011, 0.026, 0.011, Math.PI / 2);
-    eyes(head, 0.034, 0.008, 0.018, 0.008); for (const s of [-1, 1]) part(head, SPH, 0xc8382c, s * 0.025, 0.026, 0.016, 0.012, 0.009, 0.02);   // the red comb over each eye
-    if (o.lore) for (const s of [-1, 1]) part(head, SPH, 0x111111, s * 0.036, 0.006, 0.024, 0.01, 0.009, 0.026);                          // the cock's black stripe through the eye, in winter
-    return { A, B, C, legs, wings, neck, head, o, ph: RN(), k: 0, tilt: 0, hp: 0, yaw: 0, sit: 0, fly: 0, alt: 0 };
-  };
-
-  /* the animals, after the real ones: sizes in metres, coats for summer and winter */
-  const roe = buck => quad({ L: 1.0, bw: 0.16, bh: 0.2, lg: 0.55, lr: 0.033, n0: 0.75, nl: 0.32, nr: 0.075, stride: 2.9, walk: 1.6, run: 'bound', lift: 0.32,
-    c: WINTER ? 0x6e6257 : 0x9c5a30, belly: WINTER ? 0x8f857b : 0xb4855a, rump: WINTER ? 0xf1ece3 : 0xe2cfb0, hoof: 0x1d1714,
-    head: h => { const c = WINTER ? 0x6e6257 : 0x9c5a30;
-      part(h, SPH, c, 0, 0, 0.04, 0.07, 0.08, 0.12); part(h, SPH, c, 0, -0.03, 0.15, 0.04, 0.045, 0.07); part(h, SPH, 0x15110f, 0, -0.03, 0.215, 0.026, 0.024, 0.02);
-      part(h, SPH, 0xeee6da, 0, -0.07, 0.12, 0.035, 0.016, 0.05); eyes(h, 0.06, 0.02, 0.07);
-      for (const s of [-1, 1]) part(h, SPH, c, s * 0.06, 0.09, -0.03, 0.028, 0.075, 0.045, -0.2, 0, s * 0.55);
-      if (buck) for (const s of [-1, 1]) { tine(h, [[s * 0.03, 0.07, 0.01], [s * 0.05, 0.19, 0], [s * 0.05, 0.3, 0.02]], 0.013, 0.007, 0x4a3a2c); stick(h, [s * 0.05, 0.19, 0], [s * 0.06, 0.24, 0.06], 0.007, 0x4a3a2c); stick(h, [s * 0.05, 0.25, 0.01], [s * 0.06, 0.28, -0.05], 0.006, 0x4a3a2c); } } });
-  const redDeer = stag => quad({ L: 1.7, bw: 0.27, bh: 0.33, lg: 0.85, lr: 0.052, n0: 0.75, nl: 0.5, nr: 0.15, stride: 2.6, walk: 1.8, run: 'trot', lift: 0.03,
-    c: WINTER ? 0x5e4c3e : 0x7c4a2e, belly: WINTER ? 0x6c5c4e : 0x8c6240, rump: 0xcdb48c, nc: stag ? 0x4a3526 : undefined, hoof: 0x1d1714,
-    head: h => { const c = WINTER ? 0x5e4c3e : 0x7c4a2e;
-      part(h, SPH, c, 0, 0, 0.06, 0.1, 0.12, 0.17); part(h, SPH, c, 0, -0.05, 0.23, 0.06, 0.065, 0.11); part(h, SPH, 0x15110f, 0, -0.06, 0.33, 0.035, 0.03, 0.025); eyes(h, 0.085, 0.03, 0.12, 0.016);
-      for (const s of [-1, 1]) part(h, SPH, c, s * 0.09, 0.12, -0.05, 0.04, 0.11, 0.06, -0.2, 0, s * 0.6);
-      if (stag) for (const s of [-1, 1]) { const a = 0x5e4a36;               // a royal: brow, bez and trez tines and a crown
-        tine(h, [[s * 0.05, 0.1, -0.02], [s * 0.2, 0.36, -0.13], [s * 0.3, 0.62, -0.12], [s * 0.3, 0.88, -0.02]], 0.03, 0.014, a);
-        stick(h, [s * 0.08, 0.15, -0.03], [s * 0.13, 0.22, 0.2], 0.014, a); stick(h, [s * 0.15, 0.28, -0.1], [s * 0.21, 0.34, 0.12], 0.012, a);
-        stick(h, [s * 0.3, 0.62, -0.12], [s * 0.37, 0.72, 0.08], 0.011, a); stick(h, [s * 0.3, 0.8, -0.05], [s * 0.38, 0.96, -0.12], 0.01, a); } } });
-  const fox = () => quad({ L: 0.62, bw: 0.105, bh: 0.115, lg: 0.27, lr: 0.017, n0: 0.95, nl: 0.15, nr: 0.06, stride: 1.25, walk: 1.2, run: 'bound', lift: 0.08,
-    c: 0xc0601e, belly: 0xe9dccb, lc: 0xa4521c, lc2: 0x221812,
-    head: h => { part(h, SPH, 0xc0601e, 0, 0, 0.02, 0.065, 0.06, 0.07); part(h, CONE, 0xc0601e, 0, -0.02, 0.11, 0.032, 0.12, 0.028, Math.PI / 2);
-      part(h, SPH, 0xf0e6d8, 0, -0.035, 0.07, 0.05, 0.03, 0.06); part(h, SPH, 0x0f0c0b, 0, -0.02, 0.17, 0.012); eyes(h, 0.045, 0.02, 0.06, 0.01);
-      for (const s of [-1, 1]) part(h, CONE, 0x3a2518, s * 0.036, 0.085, 0, 0.03, 0.08, 0.014, -0.15, 0, -s * 0.25); },
-    more: C => { part(C, SPH, 0xf1e8da, 0, 0.26, 0.29, 0.07, 0.09, 0.06);
-      part(C, SPH, 0xbc5c1c, 0, 0.22, -0.48, 0.065, 0.065, 0.22, -0.55); part(C, SPH, 0xf1ece4, 0, 0.1, -0.66, 0.045, 0.045, 0.06, -0.55); } });  // the brush, with its white tip
-  const hare = mountain => { const c = mountain ? (WINTER ? 0xf0f2f4 : 0x7b6d5c) : 0x8b6a45, el = mountain ? 0.1 : 0.14;
-    return quad({ L: 0.48, bw: 0.1, bh: 0.12, lg: 0.1, lr: 0.02, n0: 0.5, nl: 0.06, nr: 0.05, stride: 1.9, walk: 0.9, run: 'hop', lift: 0.16, c, belly: mountain && WINTER ? 0xf6f7f8 : 0xe8e0d0,
-      head: h => { part(h, SPH, c, 0, 0.01, 0.04, 0.055, 0.055, 0.07); part(h, SPH, c, 0, -0.01, 0.09, 0.035, 0.035, 0.04); eyes(h, 0.045, 0.025, 0.06, 0.011);
-        for (const s of [-1, 1]) { const g = grp(h, s * 0.025, 0.04, 0); g.rotation.set(-0.45, 0, s * 0.15); part(g, SPH, c, 0, el * 0.5, 0, 0.026, el * 0.52, 0.036); part(g, SPH, 0x15110e, 0, el * 0.94, 0, 0.016, el * 0.12, 0.022); } },
-      more: C => { for (const s of [-1, 1]) part(C, SPH, c, s * 0.07, 0.11, -0.12, 0.045, 0.08, 0.12); part(C, SPH, mountain ? 0xf6f6f4 : 0xf0ece6, 0, 0.15, -0.25, 0.032); } }); };
-  const chamois = () => { const c = WINTER ? 0x3a2d25 : 0x8c6a44;
-    return quad({ L: 1.05, bw: 0.17, bh: 0.22, lg: 0.5, lr: 0.032, n0: 0.55, nl: 0.28, nr: 0.08, stride: 2.6, walk: 1.5, run: 'bound', lift: 0.28, c, belly: WINTER ? 0x5e4c40 : 0xb08e66, stripe: 0x231a15, lc2: 0x261c16, hoof: 0x141110,
-      head: h => { part(h, SPH, 0xe3d9c7, 0, 0, 0.04, 0.065, 0.075, 0.11); part(h, SPH, 0xe3d9c7, 0, -0.03, 0.14, 0.037, 0.04, 0.06); part(h, SPH, 0x15110f, 0, -0.03, 0.195, 0.022);
-        for (const s of [-1, 1]) { part(h, SPH, 0x2a1f19, s * 0.05, 0.0, 0.09, 0.016, 0.03, 0.1, 0.2); part(h, SPH, c, s * 0.05, 0.08, -0.04, 0.022, 0.06, 0.035, -0.3, 0, s * 0.6);
-          tine(h, [[s * 0.025, 0.07, 0.03], [s * 0.03, 0.17, 0.04], [s * 0.03, 0.22, 0.02], [s * 0.03, 0.225, -0.02], [s * 0.03, 0.2, -0.045]], 0.012, 0.007, 0x141110); }   // the hooked horns
-        eyes(h, 0.058, 0.02, 0.08, 0.012); } }); };
-  const ibex = male => { const c = WINTER ? 0x5d4f42 : 0x7b6c58, hc = 0x6b5d4c, R = male ? 0.42 : 0.17, th = male ? 2.2 : 1.6;
-    return quad({ L: male ? 1.3 : 1.1, bw: male ? 0.27 : 0.2, bh: male ? 0.3 : 0.23, lg: male ? 0.58 : 0.5, lr: male ? 0.048 : 0.038, n0: 0.6, nl: male ? 0.34 : 0.28, nr: male ? 0.14 : 0.09, stride: 1.9, walk: 2.2, run: 'trot', lift: 0.05,
-      c, belly: 0xc8b9a1, lc2: 0x3b3027, hoof: 0x1a1512,
-      head: h => { part(h, SPH, c, 0, 0, 0.05, 0.085, 0.1, 0.14); part(h, SPH, c, 0, -0.04, 0.17, 0.05, 0.055, 0.08); part(h, SPH, 0x15110f, 0, -0.05, 0.24, 0.026); eyes(h, 0.075, 0.025, 0.1, 0.014);
-        if (male) part(h, CONE, 0x3b3027, 0, -0.12, 0.15, 0.025, 0.09, 0.025, Math.PI);                                            // the beard
-        for (const s of [-1, 1]) { part(h, SPH, c, s * 0.08, 0.06, -0.04, 0.02, 0.05, 0.03, -0.2, 0, s * 1.1);
-          const pts = []; for (let i = 0; i <= 9; i++) { const a = th * i / 9; pts.push([s * (0.035 + 0.07 * i / 9), 0.07 + R * Math.sin(a), 0.03 - R * (1 - Math.cos(a))]); }
-          tine(h, pts, male ? 0.045 : 0.02, male ? 0.014 : 0.008, hc);
-          if (male) for (let i = 1; i < 9; i++) part(h, SPH, hc, pts[i][0], pts[i][1], pts[i][2], 0.045 * (1 - i / 11) * 1.05);   // the knots along the front of the horn
-        } } }); };
-  const marmot = () => quad({ L: 0.5, bw: 0.14, bh: 0.13, lg: 0.1, lr: 0.022, n0: 0.75, nl: 0.06, nr: 0.08, stride: 0.75, walk: 0.7, run: 'bound', lift: 0.05,
-    c: 0x8a7356, belly: 0xb19a79, lc: 0x5e4c3c,
-    head: h => { part(h, SPH, 0x5f4f40, 0, 0.01, 0.04, 0.075, 0.065, 0.08); part(h, SPH, 0xd5c7b0, 0, -0.01, 0.105, 0.04, 0.035, 0.035); part(h, SPH, 0x1a1512, 0, 0.0, 0.135, 0.012); eyes(h, 0.058, 0.03, 0.07, 0.01);
-      for (const s of [-1, 1]) part(h, SPH, 0x5f4f40, s * 0.055, 0.055, 0, 0.02, 0.018, 0.012); },
-    more: C => { part(C, SPH, 0x6d5a45, 0, 0.12, -0.3, 0.035, 0.035, 0.11, 0.5); part(C, SPH, 0x2b221b, 0, 0.07, -0.39, 0.03, 0.03, 0.04, 0.5); } });
-  const ptarmigan = () => bird(WINTER ? { c: 0xf3f4f6, belly: 0xf6f7f8, wing: 0xf4f5f7, tail: 0x161616, lore: RN() < 0.6 } : { c: 0x857a67, hc: 0x7a6f5e, belly: 0xefede6, wing: 0xf2f1ec, tail: 0x2a2622 });
-
-  // where each lives: altitude band in metres, how common, what it does, how fast (crossing / fleeing, m/s), how close it lets you come
+  // where each lives: altitude band in metres, how common, the animal and its coat, how fast it crosses and how fast it flees (m/s), how close it lets you come
   const WILD = {
-    roe:       { name: 'Roe deer',     alt: [0, 1900],    w: 4,   n: () => RN() < 0.35 ? 2 : 1, mk: k => roe(!WINTER && k === 0 && RN() < 0.45), vc: 7.5, vr: 10, alertD: 60, fleeD: 22, climb: 0.7, vd: [6, 14] },
-    redDeer:   { name: 'Red deer',     alt: [800, 2300],  w: 2,   n: () => 1 + Math.floor(RN() * 3), mk: k => redDeer(k === 0 && RN() < 0.4), vc: 4.5, vr: 8, alertD: 75, fleeD: 26, climb: 0.65, vd: [8, 18] },
-    fox:       { name: 'Red fox',      alt: [0, 2700],    w: 2.5, n: () => 1, mk: fox, vc: 3.2, vr: 8, alertD: 40, fleeD: 13, climb: 0.8, vd: [5, 10] },
-    hare:      { name: 'Brown hare',   alt: [0, 1500],    w: 2,   n: () => 1, mk: () => hare(false), vc: 9, vr: 12, alertD: 30, fleeD: 10, climb: 0.6, vd: [4.5, 9] },
-    snowHare:  { name: 'Mountain hare', alt: [1300, 2900], w: 2,   n: () => 1, mk: () => hare(true), vc: 8, vr: 11, alertD: 28, fleeD: 10, climb: 0.9, vd: [4.5, 9] },
-    chamois:   { name: 'Chamois',      alt: [1000, 2800], w: 3,   n: () => 1 + Math.floor(RN() * 3), mk: chamois, vc: 7, vr: 9, alertD: 70, fleeD: 20, climb: 1.6, vd: [7, 16], up: true },
-    ibex:      { name: 'Alpine ibex',  alt: [1800, 3200], w: 3,   n: () => RN() < 0.45 ? 2 : 1, mk: k => ibex(k === 0), vc: 1.2, vr: 3, alertD: 40, fleeD: 0, climb: 1.6, vd: [6, 14], up: true, slow: true },
-    marmot:    { name: 'Alpine marmot', alt: [1500, 2900], w: 3.5, n: () => RN() < 0.4 ? 2 : 1, mk: marmot, vc: 0, vr: 3.5, alertD: 45, fleeD: 15, climb: 1, vd: [5, 11], verge: true, summer: true },
-    ptarmigan: { name: 'Rock ptarmigan', alt: [1950, 2900], w: 1.5, n: () => 2 + Math.floor(RN() * 2), mk: ptarmigan, vc: 0.7, vr: 9, alertD: 25, fleeD: 9, climb: 0.9, vd: [4.5, 8], slow: true, bird: true }
+    roe:       { name: 'Roe deer',       alt: [0, 1900],    w: 4,   sp: 'roedeer', v: SEAS, n: () => RN() < 0.35 ? 2 : 1, vc: 6, vr: 9, alertD: 60, fleeD: 22, climb: 0.7, vd: [6, 14] },
+    redDeer:   { name: 'Red deer',       alt: [800, 2300],  w: 2,   sp: 'reddeer', v: SEAS, n: () => 1 + Math.floor(RN() * 3), vc: 3.5, vr: 8.5, alertD: 75, fleeD: 26, climb: 0.65, vd: [8, 18] },
+    fox:       { name: 'Red fox',        alt: [0, 2700],    w: 2.5, sp: 'fox', v: 'red', n: () => 1, vc: 2, vr: 7, alertD: 40, fleeD: 13, climb: 0.8, vd: [5, 10] },
+    hare:      { name: 'Brown hare',     alt: [0, 1500],    w: 2,   sp: 'hare', v: 'brown', n: () => 1, vc: 3.5, vr: 4.2, alertD: 30, fleeD: 10, climb: 0.6, vd: [4.5, 9] },
+    snowHare:  { name: 'Mountain hare',  alt: [1300, 2900], w: 2,   sp: 'hare', v: WINTER ? 'mountainwinter' : 'mountain', n: () => 1, vc: 3.3, vr: 4, alertD: 28, fleeD: 10, climb: 0.9, vd: [4.5, 9] },
+    chamois:   { name: 'Chamois',        alt: [1000, 2800], w: 3,   sp: 'chamois', v: SEAS, n: () => 1 + Math.floor(RN() * 3), vc: 4.5, vr: 5.5, alertD: 70, fleeD: 20, climb: 1.6, vd: [7, 16], up: true },
+    ibex:      { name: 'Alpine ibex',    alt: [1800, 3200], w: 3,   sp: 'ibex', v: SEAS, n: () => RN() < 0.45 ? 2 : 1, vc: 0.9, vr: 2.6, alertD: 40, fleeD: 0, climb: 1.6, vd: [6, 14], up: true, slow: true },
+    marmot:    { name: 'Alpine marmot',  alt: [1500, 2900], w: 3.5, sp: 'marmot', v: 'summer', n: () => RN() < 0.4 ? 2 : 1, vc: 0, vr: 2.7, alertD: 45, fleeD: 15, climb: 1, vd: [5, 11], verge: true, summer: true },
+    ptarmigan: { name: 'Rock ptarmigan', alt: [1950, 2900], w: 1.5, sp: 'ptarmigan', v: SEAS, n: () => 2 + Math.floor(RN() * 2), vc: 0.45, vr: 4, alertD: 25, fleeD: 9, climb: 0.9, vd: [4.5, 8], slow: true, bird: true }
   };
 
   const ground = (x, z) => { const n = nearRoad(x, z); if (!n) return meshH(x, z); if (n.d < 3.5) return n.y + 0.01; const y = meshH(x, z); return n.d < 6.8 ? Math.max(y, n.y - 0.72 * (n.d - 3.5) / 3.3) : y; };
@@ -2733,72 +2644,52 @@ if (!real && !SEASON) {
     return Math.atan2(R[i].x * s, R[i].z * s);
   };
 
-  let cur = null, gap = OFTEN ? 80 : 900 + RN() * 1800, lastS = null;
-  const end = () => { if (!cur) return; scene.remove(cur.G); for (const m of cur.mats.values()) m.dispose(); cur = null; };
-  wildGo = (kind, mode) => {
-    end();
-    const v = Math.max(st.v, 3);
-    for (let tries = 0; tries < 8; tries++) {
-      const md = mode || (RN() < 0.55 ? 'cross' : 'verge');
-      const k = kind || pick(altAt(at(st.s + 100, q0).p.y), md); if (!k) continue;
-      const w = WILD[k], m = w.verge ? 'verge' : md;
-      const n = w.n(), side = RN() < 0.5 ? -1 : 1, members = [];
-      if (m === 'cross') {
-        const dA = w.slow ? 7 + RN() * 5 : 22 + RN() * 10, dB = w.slow ? 12 + RN() * 6 : 26 + RN() * 10, skew = (RN() - 0.5) * 0.6;
-        const s0 = st.s + Math.min(150, Math.max(40, v * dA / w.vc + 22)), q = at(s0, q0);      // timed to reach the middle of the road about 22 m ahead of you
-        const ax = q.p.x + q.r.x * side * dA + q.t.x * skew * dA, az = q.p.z + q.r.z * side * dA + q.t.z * skew * dA;
-        const bx = q.p.x - q.r.x * side * dB - q.t.x * skew * dB, bz = q.p.z - q.r.z * side * dB - q.t.z * skew * dB;
-        if (!passable(w, ax, az, bx, bz)) continue;
-        const len = Math.hypot(bx - ax, bz - az), h = Math.atan2(bx - ax, bz - az);
-        for (let i = 0; i < n; i++) {
-          const ok = i ? (i % 2 ? 1 : -1) * (1.5 + RN() * 2.5) * (w.bird ? 0.4 : 1) : 0, back = i ? (w.bird ? 0.5 : 2) + RN() * 3 : 0;
-          members.push({ x: ax + q.t.x * ok - Math.sin(h) * back, z: az + q.t.z * ok - Math.cos(h) * back, h, sp: 0, delay: i * (0.4 + RN() * 0.9), state: 'go', left: len + back + 25, ok, side0: side, wt: 0 });
-        }
-        cur = { k, mode: m, s0, members };
-      } else {
-        const s0 = st.s + 110 + RN() * 50, q = at(s0, q0); let sd = side;
-        if (w.up) { const hi = s => ground(q.p.x + q.r.x * s * 14, q.p.z + q.r.z * s * 14); sd = hi(1) > hi(-1) ? 1 : -1; }      // chamois and ibex keep to the higher ground, looking down
-        const d = w.vd[0] + RN() * (w.vd[1] - w.vd[0]), x = q.p.x + q.r.x * sd * d, z = q.p.z + q.r.z * sd * d;
-        if (!dryLand(x, z) || Math.abs(ground(x + 1.5, z) - ground(x - 1.5, z)) / 3 > w.climb || Math.abs(ground(x, z + 1.5) - ground(x, z - 1.5)) / 3 > w.climb) continue;
-        for (let i = 0; i < n; i++) {
-          const a = RN() * 6.283, r = i ? (w.bird ? 0.6 : 1.5) + RN() * (w.bird ? 1.5 : 3) : 0, mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r;
-          if (i && !dryLand(mx, mz)) continue;
-          members.push({ x: mx, z: mz, h: Math.atan2(q.t.x, q.t.z) + (RN() < 0.5 ? 0 : Math.PI) + (RN() - 0.5) * 1.6, sp: 0, state: 'graze', look: 1 + RN() * 4, left: 0, side0: sd });
-        }
-        cur = { k, mode: m, s0, members };
+  let cur = null, busy = false, gap = OFTEN ? 80 : 900 + RN() * 1800, lastS = null;
+  const end = () => { if (!cur) return; for (const m of cur.members) m.a.dispose(); cur = null; };
+  // plan where the animals come out (from the rider's position now), or null if the ground there will not do
+  const plan = (k, md, n) => {
+    const w = WILD[k], v = Math.max(st.v, 3), side = RN() < 0.5 ? -1 : 1, members = [], q = q0;
+    if (md === 'cross') {
+      const dA = w.slow ? 7 + RN() * 5 : 22 + RN() * 10, dB = w.slow ? 12 + RN() * 6 : 26 + RN() * 10, skew = (RN() - 0.5) * 0.6;
+      const s0 = st.s + Math.min(150, Math.max(40, v * dA / w.vc + 22)); at(s0, q);      // timed to reach the middle of the road about 22 m ahead of you
+      const ax = q.p.x + q.r.x * side * dA + q.t.x * skew * dA, az = q.p.z + q.r.z * side * dA + q.t.z * skew * dA;
+      const bx = q.p.x - q.r.x * side * dB - q.t.x * skew * dB, bz = q.p.z - q.r.z * side * dB - q.t.z * skew * dB;
+      if (!passable(w, ax, az, bx, bz)) return null;
+      const len = Math.hypot(bx - ax, bz - az), h = Math.atan2(bx - ax, bz - az);
+      for (let i = 0; i < n; i++) {
+        const ok = i ? (i % 2 ? 1 : -1) * (1.5 + RN() * 2.5) * (w.bird ? 0.4 : 1) : 0, back = i ? (w.bird ? 0.5 : 2) + RN() * 3 : 0;
+        members.push({ x: ax + q.t.x * ok - Math.sin(h) * back, z: az + q.t.z * ok - Math.cos(h) * back, h, delay: i * (0.4 + RN() * 0.9), state: 'go', left: len + back + 25, ok, side0: side, wt: 0 });
       }
-      mats = new Map(); cur.mats = mats; cur.G = new THREE.Group(); cur.age = 0; cur.out = -1; cur.alpha = -1;
-      members.forEach((mb, i) => { mb.an = w.mk(i); mb.an.vr = w.vr; cur.G.add(mb.an.A); });
-      scene.add(cur.G); wildStep(0);
-      return `${w.name}, ${m === 'cross' ? 'crossing' : 'by the road'} at about ${Math.round(altAt(q0.p.y))} m`;
+      return { s0, members };
     }
-    return 'Nothing came out';
+    const s0 = st.s + 110 + RN() * 50; at(s0, q); let sd = side;
+    if (w.up) { const hi = s => ground(q.p.x + q.r.x * s * 14, q.p.z + q.r.z * s * 14); sd = hi(1) > hi(-1) ? 1 : -1; }      // chamois and ibex keep to the higher ground, looking down
+    const d = w.vd[0] + RN() * (w.vd[1] - w.vd[0]), x = q.p.x + q.r.x * sd * d, z = q.p.z + q.r.z * sd * d;
+    if (!dryLand(x, z) || Math.abs(ground(x + 1.5, z) - ground(x - 1.5, z)) / 3 > w.climb || Math.abs(ground(x, z + 1.5) - ground(x, z - 1.5)) / 3 > w.climb) return null;
+    for (let i = 0; i < n; i++) {
+      const a = RN() * 6.283, r = i ? (w.bird ? 0.6 : 1.5) + RN() * (w.bird ? 1.5 : 3) : 0, mx = x + Math.cos(a) * r, mz = z + Math.sin(a) * r;
+      members.push({ x: i && !dryLand(mx, mz) ? x : mx, z: i && !dryLand(mx, mz) ? z : mz, h: Math.atan2(q.t.x, q.t.z) + (RN() < 0.5 ? 0 : Math.PI) + (RN() - 0.5) * 1.6, state: 'graze', look: 1 + RN() * 4, left: 0, side0: sd });
+    }
+    return { s0, members };
   };
-
-  const GAIT = { walk: [0, 0.5, 0.75, 0.25, 0.3], trot: [0, 0.5, 0.5, 0, 0.5], bound: [0, 0.1, 0.55, 0.62, 0.8], hop: [0, 0.06, 0.5, 0.52, 0.95] };
-  const ease = (a, b, k) => a + (b - a) * Math.min(1, k);
-  // legs, body and head for one frame: sp is how fast it is going, pose is 'graze', 'alert' or 'move'
-  const animate = (an, sp, pose, dt, lookYaw) => {
-    const o = an.o;
-    if (an.wings) {                                         // the ptarmigan: a waddle on the ground, a whirr of wings in the air
-      an.ph = (an.ph + dt * (an.fly > 0.5 ? 9 : sp / 0.09)) % 1;
-      const s = Math.sin(an.ph * 6.283);
-      an.legs.forEach((l, i) => { l.rotation.x = an.fly > 0.5 ? -1.2 : (sp > 0.05 ? s * (i ? 1 : -1) * 0.5 : 0); });
-      an.wings.forEach((w, i) => { w.rotation.z = (i ? -1 : 1) * an.fly * (0.6 + s * 0.9); w.rotation.y = (i ? 1 : -1) * an.fly * 0.2; });
-      an.B.position.y = sp > 0.05 && an.fly < 0.5 ? Math.abs(s) * 0.008 : 0;
-      an.tilt = ease(an.tilt, pose === 'graze' ? 1.2 : 0, dt * 4); an.neck.rotation.set(an.tilt + (sp > 0.05 && an.fly < 0.5 ? s * 0.12 : 0), ease(an.neck.rotation.y, lookYaw, dt * 4), 0);
-      an.head.rotation.x = -an.tilt * 0.5; return;
-    }
-    const g = sp < 0.05 ? null : sp < o.walk ? 'walk' : o.run, G = GAIT[g || 'walk'];
-    an.k = ease(an.k, g ? Math.min(1, sp / 0.5) : 0, dt * 6);
-    an.ph = (an.ph + dt * sp / (g === 'walk' ? o.stride * 0.45 : o.stride)) % 1;
-    an.legs.forEach((l, i) => { l.rotation.x = Math.sin((an.ph + G[i]) * 6.283) * G[4] * an.k * (an.sit > 0.5 && i < 2 ? 0 : 1) + an.sit * (i < 2 ? 1.1 : 0.8); });
-    const s = Math.sin(an.ph * 6.283), leap = g === 'bound' || g === 'hop';
-    an.B.position.y = o.lg + (leap ? Math.max(0, s) * o.lift * Math.min(1, sp / an.vr) : Math.abs(Math.sin(an.ph * 12.566)) * 0.012 * o.L) * an.k;
-    an.B.rotation.x = (leap ? -Math.sin(an.ph * 6.283 + 1) * 0.12 * an.k : 0) - an.sit * 1.15;
-    const tilt = pose === 'graze' ? o.nG ?? 2.1 : pose === 'alert' ? o.n0 - 0.15 : o.n0 + (g && g !== 'walk' ? 0.3 : 0), hp = pose === 'graze' ? o.hG ?? 0.9 : 0;
-    an.tilt = ease(an.tilt, tilt + an.sit * 1.1, dt * 3); an.hp = ease(an.hp, hp, dt * 3); an.yaw = ease(an.yaw, lookYaw, dt * 3.5);
-    an.neck.rotation.set(an.tilt, an.yaw, 0); an.head.rotation.x = -an.tilt + an.hp + an.sit * 1.15;
+  wildGo = async (kind, mode) => {
+    if (busy) return 'Busy';
+    end(); busy = true;
+    try {
+      const md = mode || (RN() < 0.55 ? 'cross' : 'verge');
+      const k = kind || pick(altAt(at(st.s + 100, q0).p.y), md); if (!k) return 'Nothing came out';
+      const w = WILD[k], m = w.verge ? 'verge' : md, n = w.n();
+      // build first (a moment, in a worker; the builds are cached), then choose the spot from where the rider is by then and
+      // make the animals there from the cache (an animal starts where it is made)
+      const seeds = Array.from({ length: n }, () => 1 + Math.floor(RN() * 6)), opt = seed => ({ variant: w.v, seed });
+      await lib.then(L => Promise.all(seeds.map(seed => L.createAnimal(w.sp, { quality: 'low', ...opt(seed) }).then(a => a.dispose()))));
+      let pl = null; for (let t = 0; t < 8 && !pl; t++) pl = plan(k, m, n);
+      if (!pl) return 'Nothing came out';
+      const placed = await Promise.all(pl.members.map((mb, i) => make(w.sp, { ...opt(seeds[i]), position: new V3(mb.x, ground(mb.x, mb.z), mb.z), heading: mb.h })));
+      pl.members.forEach((mb, i) => { mb.a = placed[i]; if (mb.state === 'graze') mb.a.play('eat', { duration: 2 + RN() * 6 }); });
+      cur = { k, mode: m, s0: pl.s0, members: pl.members, age: 0 };
+      return `${w.name}, ${m === 'cross' ? 'crossing' : 'by the road'} at about ${Math.round(altAt(q0.p.y))} m`;
+    } finally { busy = false; }
   };
 
   // a marmot's alarm: a few sharp whistles from where it sits
@@ -2818,106 +2709,46 @@ if (!real && !SEASON) {
   wildStep = dt => {
     if (lastS !== null && Math.abs(wrap(st.s - lastS)) > 30) end();     // skipped along the road: whatever was there is left behind
     lastS = st.s;
-    if (!cur) { if (!st.stopped) gap -= st.v * dt; if (gap <= 0) { const r = wildGo(); gap = r === 'Nothing came out' ? 120 : OFTEN ? 120 + RN() * 120 : 1600 + RN() * 2800; } return; }
+    if (!cur) { if (!busy) { if (!st.stopped) gap -= st.v * dt; if (gap <= 0) { gap = OFTEN ? 120 + RN() * 120 : 1600 + RN() * 2800; wildGo().then(r => { if (r === 'Nothing came out') gap = 120; }); } } return; }
     const w = WILD[cur.k], cp = camera.position, ds = wrap(cur.s0 - st.s);
     cur.age += dt; let done = 0;
     for (const m of cur.members) {
-      const an = m.an, dx = cp.x - m.x, dz = cp.z - m.z, dist = Math.hypot(dx, dz), toRider = Math.atan2(dx, dz);
-      let look = Math.atan2(Math.sin(toRider - m.h), Math.cos(toRider - m.h)); look = Math.max(-1.3, Math.min(1.3, look));
-      let pose = 'move', want = 0;
+      const a = m.a, p = a.position; m.x = p.x; m.z = p.z;
+      const dist = Math.hypot(cp.x - m.x, cp.z - m.z);
+      let want = 0, look = false;
       if (cur.mode === 'cross') {
         const n = nearRoad(m.x, m.z), lat = n ? n.side : 99, mds = ds + (m.ok || 0), close = st.stopped ? Math.abs(mds) < 12 : mds > -4 && mds < 14;
-        if (m.delay > 0) { m.delay -= dt; pose = 'alert'; }
-        else if (m.state === 'wait') { pose = 'alert'; m.wt += dt; if (!close) m.state = 'go'; else if (m.wt > 8) { m.h += Math.PI; m.state = 'go'; m.brave = true; m.left = 40; } }     // waited long enough: go back the way it came
+        if (m.delay > 0) { m.delay -= dt; look = true; }
+        else if (m.state === 'wait') { look = true; m.wt += dt; if (!close) m.state = 'go'; else if (m.wt > 8) { m.h += Math.PI; m.state = 'go'; m.brave = true; m.left = 40; } }     // waited long enough: go back the way it came
         else {
           const onRoad = Math.abs(lat) < 5.2, approaching = Math.sign(lat) === m.side0 && Math.abs(lat) > 3.6;
-          if (!m.brave && approaching && Math.abs(lat) < 7 && close && !m.fast) { m.state = 'wait'; m.wt = 0; pose = 'alert'; }       // you are nearly on it: it waits at the edge for you to pass
-          else { if (onRoad && mds > -4 && mds < 30) m.fast = true; want = m.fast ? w.vr : w.vc; look *= 0.4; }        // caught in the road as you come: it dashes the rest of the way
+          if (!m.brave && approaching && Math.abs(lat) < 7 && close && !m.fast) { m.state = 'wait'; m.wt = 0; look = true; }       // you are nearly on it: it waits at the edge for you to pass
+          else { if (onRoad && mds > -4 && mds < 30) m.fast = true; want = m.fast ? w.vr : w.vc; }                               // caught in the road as you come: it dashes the rest of the way
         }
-        if (w.bird && m.fast) an.fly = ease(an.fly, 1, dt * 5);
+        if (m.left <= 0) done++;
       } else {
-        const marmot = cur.k === 'marmot';
         if (ds < -25 && (m.state === 'graze' || m.state === 'alert')) m.state = 'passed';             // you have gone by: it stays where it is and watches you go
-        if (m.state === 'graze') { pose = (m.look -= dt) < 0 ? 'alert' : 'graze'; if (m.look < -1.6) m.look = 2 + RN() * 5; if (dist < w.alertD) m.state = 'alert'; if (pose === 'graze') look = 0; }
+        if (m.state === 'graze' && dist < w.alertD) { m.state = 'alert'; a.stopAction('eat'); if (cur.k === 'marmot') { a.play('rear'); whistle(m.x, m.z); } }
         if (m.state === 'alert') {
-          pose = 'alert';
-          if (marmot) { an.sit = ease(an.sit, 1, dt * 4); if (!m.called) { m.called = true; whistle(m.x, m.z); } }
-          if (w.fleeD && dist < w.fleeD) { m.state = 'flee'; m.h = fleeDir(w, m); m.left = w.bird ? 30 : marmot ? 3 + RN() * 3 : 22 + RN() * 12; }
+          look = true;
+          if (w.fleeD && dist < w.fleeD) { m.state = 'flee'; a.stopAction('rear'); m.h = fleeDir(w, m); m.left = w.bird ? 30 : cur.k === 'marmot' ? 4 + RN() * 4 : 22 + RN() * 12; }
         }
-        if (m.state === 'flee') { want = w.vr; an.sit = ease(an.sit, 0, dt * 8); if (w.bird) an.fly = ease(an.fly, 1, dt * 5); if (m.left <= 0) m.state = marmot ? 'burrow' : 'done'; }
-        if (m.state === 'burrow') { m.dig = (m.dig || 0) + dt; an.alt = -m.dig * 0.9; if (m.dig > 0.6) m.state = 'done'; }        // down its burrow
-        if (m.state === 'passed') pose = 'alert';
-        if (m.state === 'done') want = w.bird ? w.vr : marmot ? 0 : m.left > -30 ? w.vr * 0.8 : 0;
+        if (m.state === 'flee') { want = w.vr; if (m.left <= 0) m.state = 'done'; }
+        if (m.state === 'passed') look = true;
+        if (m.state === 'done') want = w.bird ? w.vr : m.left > -30 && cur.k !== 'marmot' ? w.vr * 0.8 : 0;
         if (m.state === 'done' || m.state === 'passed') done++;
       }
-      m.sp = ease(m.sp, want, dt * (want > m.sp ? 3.5 : 5));
-      const step = m.sp * dt; m.x += Math.sin(m.h) * step; m.z += Math.cos(m.h) * step; m.left -= step;
-      if (cur.mode === 'cross' && m.left <= 0) done++;
-      if (w.bird) an.alt = ease(an.alt, an.fly * (2.4 + Math.sin(cur.age * 2 + m.x) * 0.4), dt * 1.6);
-      const L2 = (an.o.L || 0.3) * 0.5, gf = ground(m.x + Math.sin(m.h) * L2, m.z + Math.cos(m.h) * L2), gb = ground(m.x - Math.sin(m.h) * L2, m.z - Math.cos(m.h) * L2);
-      an.A.position.set(m.x, (gf + gb) / 2 + an.alt, m.z); an.A.rotation.set(-Math.atan2(gf - gb, 2 * L2) * (an.fly > 0.5 ? 0.2 : 1), m.h, 0);
-      animate(an, m.sp, pose, dt, look);
+      if (look !== m.looking) { m.looking = look; a.lookAt(look ? cp : null); }
+      if (want > 0) a.move({ speed: want, heading: m.h, climb: w.bird && (m.fast || m.state === 'flee' || m.state === 'done') ? 1 : 0 }); else if (a.speed > 0.05) a.stop();
+      m.left -= a.speed * dt;
+      a.update(dt);
     }
-    const gone = done >= cur.members.length || ds < -90 || ds > LEN / 2 - 10 || cur.age > 90;
-    if (gone && cur.out < 0) cur.out = 0;
-    if (cur.out >= 0) cur.out += dt;
-    const a = Math.min(1, cur.age / 0.9) * (cur.out >= 0 ? 1 - cur.out / 0.9 : 1);
-    if (a !== cur.alpha) { cur.alpha = a; for (const mt of cur.mats.values()) mt.opacity = Math.max(0, a); }
-    if (cur.out >= 0.9) end();
+    const gone = (done >= cur.members.length && cur.members.every(m => !inView(m.a) || camera.position.distanceTo(m.a.position) > 160)) || ds < -90 || ds > LEN / 2 - 10 || cur.age > 90;
+    if (gone) end();
   };
-  wildNow = () => cur && { kind: cur.k, mode: cur.mode, ahead: Math.round(wrap(cur.s0 - st.s)), members: cur.members.map(m => m.state), altitude: Math.round(altAt(at(st.s, q0).p.y)) };
+  wildNow = () => cur && { kind: cur.k, mode: cur.mode, ahead: Math.round(wrap(cur.s0 - st.s)), members: cur.members.map(m => m.state), altitude: Math.round(altAt(at(st.s, q0).p.y)), where: cur.members.map(m => m.a.position.toArray().map(Math.round)) };
 
-  /* the herds on the alp farms: Swiss breeds, with bells on the cattle and goats */
-  const bell = (nk, r, c = 0xb08a3a) => { part(nk, CYL, 0x2e2117, 0, 0.3 * r * 3, 0, r * 1.08, r * 0.35, r * 1.0); part(nk, NECK, c, 0, 0.3 * r * 3 - r * 0.2, r * 1.25, r * 0.42, r * 0.7, r * 0.42, 0.5); };   // a leather collar, the bell at the throat
-  const cow = t => {                                       // Braunvieh, grey-brown with a pale muzzle; Simmental, red with a white face and legs; Eringer, black and stocky
-    const c = { brown: 0x7a6b5d, simm: 0x9e4f2a, erin: 0x2a201b }[t], face = t === 'simm' ? 0xf0ebe2 : c, L = t === 'erin' ? 1.8 : 2.0, lg = t === 'erin' ? 0.62 : 0.72;
-    return quad({ L, bw: 0.34, bh: 0.42, lg, lr: 0.075, n0: 1.05, nG: 2.55, hG: 1.25, nl: 0.42, nr: 0.21, stride: 1.7, walk: 3, run: 'trot', lift: 0, c,
-      belly: t === 'simm' ? 0xf0ebe2 : t === 'brown' ? 0x968a7c : 0x3a2f28, lc: t === 'simm' ? 0xefe9df : c, hoof: 0x1d1714,
-      head: h => { part(h, SPH, face, 0, 0, 0.08, 0.13, 0.15, 0.2); part(h, SPH, face, 0, -0.06, 0.27, 0.11, 0.1, 0.1);
-        part(h, SPH, t === 'brown' ? 0xe6ddcf : 0x3a302a, 0, -0.08, 0.33, 0.085, 0.07, 0.05); part(h, SPH, 0x231c18, 0, -0.07, 0.37, 0.05, 0.035, 0.02); eyes(h, 0.115, 0.04, 0.14, 0.018);
-        for (const s of [-1, 1]) { part(h, SPH, face, s * 0.17, 0.05, -0.02, 0.09, 0.035, 0.05, 0, 0, s * 0.35);
-          tine(h, [[s * 0.08, 0.11, -0.04], [s * 0.19, 0.15, -0.03], [s * 0.25, 0.25, 0.02]], 0.03, 0.013, 0xe0d4ba); part(h, SPH, 0x2a221c, s * 0.25, 0.26, 0.025, 0.014); } },
-      neck: nk => bell(nk, 0.21),
-      more: C => { part(C, SPH, 0xd6a197, 0, lg - 0.34, -0.34, 0.13, 0.09, 0.15);                                              // the udder
-        stick(C, [0, lg + 0.33, -L * 0.48], [0, lg - 0.32, -L * 0.53], 0.022, c); part(C, SPH, 0x2a221c, 0, lg - 0.36, -L * 0.53, 0.045, 0.09, 0.045); } });
-  };
-  const goat = t => {                                      // the chamois-coloured mountain goat; the white Saanen; the Valais Blackneck, black in front and white behind
-    const c = { gems: 0x8a5a32, saanen: 0xefebe2, blackneck: 0xefebe2 }[t], dark = 0x1c1816, front = t === 'blackneck' ? dark : c;
-    return quad({ L: 0.95, bw: 0.16, bh: 0.2, lg: 0.48, lr: 0.03, n0: 0.6, nG: 2.3, nl: 0.26, nr: 0.075, stride: 1.6, walk: 2, run: 'bound', lift: 0.15, c, nc: front,
-      belly: t === 'gems' ? dark : c, stripe: t === 'gems' ? dark : undefined, lc: front, lcH: t === 'blackneck' ? c : undefined, lc2: t === 'gems' ? dark : undefined, hoof: 0x1a1512,
-      head: h => { const hc = t === 'gems' ? c : front;
-        part(h, SPH, hc, 0, 0, 0.04, 0.06, 0.07, 0.11); part(h, SPH, hc, 0, -0.03, 0.14, 0.035, 0.038, 0.06); part(h, SPH, 0x15110f, 0, -0.03, 0.195, 0.02); eyes(h, 0.052, 0.02, 0.07, 0.011);
-        part(h, CONE, t === 'saanen' ? c : dark, 0, -0.1, 0.12, 0.022, 0.08, 0.022, Math.PI);                                         // the beard
-        for (const s of [-1, 1]) { part(h, SPH, hc, s * 0.075, 0.02, 0, 0.022, 0.06, 0.03, 0, 0, s * 1.2);
-          if (t === 'gems') part(h, SPH, dark, s * 0.045, 0.01, 0.08, 0.012, 0.025, 0.08, 0.2);
-          if (t !== 'saanen') { const pts = []; for (let i = 0; i <= 6; i++) { const a = 1.7 * i / 6; pts.push([s * (0.025 + 0.04 * i / 6), 0.06 + 0.17 * Math.sin(a), 0.02 - 0.17 * (1 - Math.cos(a))]); } tine(h, pts, 0.018, 0.007, 0x3b3128); } } },
-      neck: nk => bell(nk, 0.075, 0xc9a24a),
-      more: C => { if (t === 'blackneck') part(C, SPH, dark, 0, 0.48 + 0.01, 0.95 * 0.27, 0.16 * 1.0, 0.2 * 1.1, 0.95 * 0.25); } });
-  };
-  const sheep = t => {                                     // the White Alpine sheep; the Valais Blacknose, with its black face and knees and its curled horns; the Brown-headed
-    const wool = t === 'brown' ? 0xe6e0d2 : 0xebe6d9, face = { white: 0xe2d8ca, blacknose: 0x171311, brown: 0x4a3426 }[t];
-    return quad({ L: 1.0, bw: 0.25, bh: 0.27, lg: 0.36, lr: 0.028, n0: 0.95, nG: 2.4, hG: 1.1, nl: 0.16, nr: 0.13, stride: 1.4, walk: 1.8, run: 'bound', lift: 0.1, c: wool, belly: wool,
-      lc: t === 'blacknose' ? wool : face === 0xe2d8ca ? 0xd8cfc1 : face, lc2: t === 'blacknose' ? 0x171311 : undefined, hoof: 0x1a1512,
-      head: h => { part(h, SPH, wool, 0, 0.05, -0.01, 0.1, 0.08, 0.08); part(h, SPH, face, 0, 0, 0.06, 0.065, 0.075, 0.11); part(h, SPH, face, 0, -0.03, 0.15, 0.045, 0.045, 0.05); eyes(h, 0.058, 0.02, 0.08, 0.011);
-        for (const s of [-1, 1]) { part(h, SPH, t === 'white' ? 0xd9a89c : face, s * 0.08, 0.02, 0.02, 0.06, 0.02, 0.03, 0, 0, s * 0.3);
-          if (t === 'blacknose') { const pts = []; for (let i = 0; i <= 10; i++) { const a = 4.4 * i / 10, rr = 0.075 * (1 - i / 16); pts.push([s * (0.05 + 0.05 * i / 10), 0.05 + rr * Math.sin(a), -0.02 - rr * (1 - Math.cos(a)) + 0.03 * i / 10]); } tine(h, pts, 0.02, 0.009, 0x5a4a3a); } } },
-      more: C => { for (let i = 0; i < 7; i++) { const a = i / 7 * 6.283; part(C, SPH, wool, Math.cos(a) * 0.17, 0.36 + 0.2 + Math.sin(a) * 0.06, (i / 6 - 0.5) * 0.7, 0.13); } } });   // tufts of fleece
-  };
-  const bakeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), bm = new THREE.Matrix4(), binv = new THREE.Matrix4();
-  // one mesh per moving part instead of thirty, so a herd costs little to draw: the meshes under root (and not under skip) merged in root's frame
-  const bake = (root, skip = []) => {
-    root.updateWorldMatrix(true, true); binv.copy(root.matrixWorld).invert();
-    const geos = [], drop = [];
-    root.traverse(o => {
-      if (!o.isMesh || o.material === bakeMat) return;
-      for (let p = o.parent; p && p !== root; p = p.parent) if (skip.includes(p)) return;
-      const g = o.geometry.clone().applyMatrix4(bm.multiplyMatrices(binv, o.matrixWorld)), n = g.attributes.position.count, cl = new Float32Array(n * 3), c = o.material.color;
-      for (let i = 0; i < n; i++) cl.set([c.r, c.g, c.b], i * 3);
-      g.setAttribute('color', new THREE.BufferAttribute(cl, 3)); geos.push(g); drop.push(o);
-    });
-    for (const o of drop) o.parent.remove(o);
-    const m = new THREE.Mesh(mergeGeometries(geos), bakeMat); m.castShadow = m.receiveShadow = true; root.add(m); geos.forEach(g => g.dispose());
-  };
+  /* the herds on the alp farms: Swiss breeds; most of a herd is one breed, with a few others */
   const hutMats = [0x8a857c, 0x5b3f29, 0x6a6762, 0x211a15].map(c => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
   const hut = (G, x, z, a) => {                            // an alp hut: dry-stone walls, a timber gable, a roof of stone slabs; and a wooden trough by the door
     const y = Math.min(meshH(x - 3, z - 3), meshH(x + 3, z - 3), meshH(x - 3, z + 3), meshH(x + 3, z + 3)) - 0.3, h = new THREE.Group(); h.position.set(x, y, z); h.rotation.y = a; G.add(h);
@@ -2928,50 +2759,50 @@ if (!real && !SEASON) {
     box(1, 4.6, 0.35, -1.6, 0.8, 0.5, 2.6);
   };
   const CUBE = new THREE.BoxGeometry(1, 1, 1), offRoad = (x, z) => { const n = nearRoad(x, z); return !n || n.d > 10; };
+  const BREEDS = { cattle: ['cow', ['braunvieh', 'braunvieh', 'braunvieh', 'simmental', 'eringer']], goats: ['goat', ['alpine', 'alpine', 'blackneck', 'saanen']], sheep: ['sheep', ['whiteface', 'whiteface', 'blacknose', 'brownhead']] };
   const herds = PASTURES.map(p => {
-    mats = new Map();
-    const G = new THREE.Group(), members = [], n = p.kind === 'cattle' ? 6 + Math.floor(RN() * 5) : p.kind === 'goats' ? 8 + Math.floor(RN() * 6) : 12 + Math.floor(RN() * 10);
-    const breeds = { cattle: ['brown', 'brown', 'brown', 'simm', 'erin'], goats: ['gems', 'gems', 'blackneck', 'saanen'], sheep: ['white', 'white', 'blacknose', 'brown'] }[p.kind];
-    const main = breeds[Math.floor(RN() * breeds.length)];                                                                         // most of a herd is one breed, with a few others
-    for (let k = 0; k < n; k++) {
-      let x, z; for (let t = 0; t < 8; t++) { const a = RN() * 6.283, r = Math.sqrt(RN()) * p.r; x = p.x + Math.cos(a) * r; z = p.z + Math.sin(a) * r; if (offRoad(x, z)) break; }
-      const b = RN() < 0.75 ? main : breeds[Math.floor(RN() * breeds.length)];
-      const an = p.kind === 'cattle' ? cow(b) : p.kind === 'goats' ? goat(b) : sheep(b); an.vr = 2;
-      an.legs.forEach(l => bake(l)); bake(an.head); bake(an.neck, [an.head]); bake(an.C, [an.neck, ...an.legs]);
-      const m = { an, x, z, h: RN() * 6.283, sp: 0, state: RN() < 0.7 ? 'graze' : 'up', t: RN() * 8, speed: p.kind === 'cattle' ? 0.7 : 0.55, curious: RN() < 0.6 };
-      G.add(an.A); members.push(m);
-    }
-    for (const mt of mats.values()) mt.dispose();
+    const G = new THREE.Group();
     if (p.kind !== 'sheep') { const ox = p.x - R[p.i].x * p.side * -(p.r + 9), oz = p.z - R[p.i].z * p.side * -(p.r + 9); hut(G, ox, oz, Math.atan2(-T[p.i].z, T[p.i].x)); }   // the hut stands on the far side of the pasture
     scene.add(G);
-    return { ...p, G, members };
+    return { ...p, G, members: [], n: p.kind === 'cattle' ? 6 + Math.floor(RN() * 5) : p.kind === 'goats' ? 8 + Math.floor(RN() * 6) : 12 + Math.floor(RN() * 10) };
   });
-  const turn = a => Math.atan2(Math.sin(a), Math.cos(a));
-  const graze = (hd, m, dt) => {
-    const an = m.an, cp = camera.position, dx = cp.x - m.x, dz = cp.z - m.z, dist = Math.hypot(dx, dz);
-    if ((m.t -= dt) <= 0) {
-      const r = RN();
-      const a = RN() * 6.283, rr = Math.sqrt(RN()) * hd.r, tx = hd.x + Math.cos(a) * rr, tz = hd.z + Math.sin(a) * rr;
-      if (r < 0.22 && offRoad(tx, tz)) { m.tx = tx; m.tz = tz; m.state = 'walk'; m.t = 25; }
-      else { m.state = r < 0.78 ? 'graze' : 'up'; m.t = 3 + RN() * 9; }
+  // built one herd at a time, nearest the rider first, from the first frame on; four individuals of each breed, reused across the herd
+  const buildHerds = async () => {
+    at(st.s, q0);
+    for (const hd of [...herds].sort((a, b) => Math.hypot(a.x - q0.p.x, a.z - q0.p.z) - Math.hypot(b.x - q0.p.x, b.z - q0.p.z))) {
+      const [sp, breeds] = BREEDS[hd.kind], main = breeds[Math.floor(RN() * breeds.length)];
+      hd.members = await Promise.all(Array.from({ length: hd.n }, () => {
+        let x = hd.x, z = hd.z; for (let t = 0; t < 8; t++) { const a = RN() * 6.283, r = Math.sqrt(RN()) * hd.r; x = hd.x + Math.cos(a) * r; z = hd.z + Math.sin(a) * r; if (offRoad(x, z)) break; }
+        const variant = RN() < 0.75 ? main : breeds[Math.floor(RN() * breeds.length)];
+        return make(sp, { variant, seed: 1 + Math.floor(RN() * 4), quality: 'crowd', position: new V3(x, ground(x, z), z), heading: RN() * 6.283 })
+          .then(a => { a.play('eat', { duration: 3 + RN() * 9 }); return { a, t: RN() * 8, curious: RN() < 0.6, looking: false }; });
+      })).catch(() => []);
+      st0.herds = herds.map(h => h.kind + ' ' + h.members.length);
     }
-    let want = 0, pose = m.state === 'up' ? 'alert' : 'graze', look = 0;
-    if (m.state === 'walk') {
-      const ex = m.tx - m.x, ez = m.tz - m.z;
-      if (Math.hypot(ex, ez) < 0.6) { m.state = 'graze'; m.t = 4 + RN() * 6; } else { m.h += turn(Math.atan2(ex, ez) - m.h) * Math.min(1, dt * 1.5); want = m.speed; pose = 'move'; }
-    } else if (m.curious && dist < 40) { pose = 'alert'; look = Math.max(-1.2, Math.min(1.2, turn(Math.atan2(dx, dz) - m.h))); }      // the curious ones lift their heads and watch you go by
-    m.sp = ease(m.sp, want, dt * 2); m.x += Math.sin(m.h) * m.sp * dt; m.z += Math.cos(m.h) * m.sp * dt;
-    const L2 = an.o.L * 0.5, gf = meshH(m.x + Math.sin(m.h) * L2, m.z + Math.cos(m.h) * L2), gb = meshH(m.x - Math.sin(m.h) * L2, m.z - Math.cos(m.h) * L2);
-    an.A.position.set(m.x, (gf + gb) / 2, m.z); an.A.rotation.set(-Math.atan2(gf - gb, 2 * L2), m.h, 0);
-    animate(an, m.sp, pose, dt, look);
   };
-  for (const hd of herds) for (const m of hd.members) graze(hd, m, 1);
-  if (herds.length) herdStep = dt => {
+  let herdsBuilt = false;
+  const graze = (hd, m, dt, dist) => {
+    const a = m.a;
+    if ((m.t -= dt) <= 0) {                                 // now graze, now look up and chew, now and then wander a few steps
+      const r = RN(), ang = RN() * 6.283, rr = Math.sqrt(RN()) * hd.r, tx = hd.x + Math.cos(ang) * rr, tz = hd.z + Math.sin(ang) * rr;
+      if (r < 0.2 && offRoad(tx, tz)) { a.moveTo(new V3(tx, ground(tx, tz), tz), { speed: a.gears.walk * 0.8 }); m.t = 20; }
+      else if (r < 0.75) { a.play('eat', { duration: 4 + RN() * 8 }); m.t = 5 + RN() * 8; }
+      else m.t = 3 + RN() * 6;
+    }
+    const look = m.curious && dist < 40;                    // the curious ones lift their heads and watch you go by
+    if (look !== m.looking) { m.looking = look; if (look) a.stopAction('eat'); a.lookAt(look ? camera.position : null); }
+    a.update(dt);
+  };
+  herdStep = dt => {
+    if (!herdsBuilt) { herdsBuilt = true; if (herds.length) buildHerds(); }
     const cp = camera.position;
-    for (const hd of herds) { const d = Math.hypot(hd.x - cp.x, hd.z - cp.z); hd.G.visible = d < 900; if (d < 280) for (const m of hd.members) graze(hd, m, dt); }
+    for (const hd of herds) {
+      const d = Math.hypot(hd.x - cp.x, hd.z - cp.z);
+      hd.G.visible = d < 900;
+      for (const m of hd.members) { m.a.object.visible = d < 900; if (d < 300) { m.a.setLod(d > 90 ? 2 : 1); graze(hd, m, dt, Math.hypot(m.a.position.x - cp.x, m.a.position.z - cp.z)); } }
+    }
   };
-  st0.herds = herds.map(h => h.kind + ' ' + h.members.length);
-  part(scene, SPH, 0x808080, 0, -900, 0, 0.01).frustumCulled = false; mats = new Map();     // a speck under the ground, so the animals' shader is compiled while the valley loads, not on the first sighting
+  st0.herds = herds.map(h => h.kind + ' 0');
 }
 
 /* ---------- buildings, hedges and walls (real courses) ---------- */

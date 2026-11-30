@@ -13,3 +13,4 @@ tools/sound-raw/
 # terrain tiles and map data downloaded by the course build scripts
 tools/.cache/
 mockups/
+tools/procedural-animals/node_modules/
