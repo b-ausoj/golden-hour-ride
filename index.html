@@ -1044,14 +1044,15 @@ if (ALPINE || PEAKS) {                                      // the glacier lake:
 /* ---------- road ---------- */
 const TILES = Math.round(LEN / 12);
 // keep(i), if given, says whether the stretch from P[i] to the next point belongs to this strip
-// edge(i, side, x, z, y), if given, may move an outer edge's height (side -1 for the A edge, 1 for the B edge)
+// edge, if given: { reach(i, off) -> how far out an edge at offset off may go, y(i, side, y, d) -> its height d metres out on that side }
 function strip(offA, dyA, offB, dyB, uA, uB, vTiles, keep, edge) {
   const M = ONEWAY ? N - 1 : N;          // a one-way road has two ends; a loop closes on itself
   const pos = new Float32Array((M + 1) * 6), uv = new Float32Array((M + 1) * 4), idx = [];
   for (let i = 0; i <= M; i++) {
     const j = i % N, p = P[j], r = R[j];
-    const xa = p.x + r.x * offA, za = p.z + r.z * offA, xb = p.x + r.x * offB, zb = p.z + r.z * offB;
-    pos.set([xa, edge ? edge(j, -1, xa, za, p.y + dyA) : p.y + dyA, za, xb, edge ? edge(j, 1, xb, zb, p.y + dyB) : p.y + dyB, zb], i * 6);
+    const oa = edge ? edge.reach(j, offA) : offA, ob = edge ? edge.reach(j, offB) : offB;
+    const xa = p.x + r.x * oa, za = p.z + r.z * oa, xb = p.x + r.x * ob, zb = p.z + r.z * ob;
+    pos.set([xa, edge ? edge.y(j, Math.sign(oa), p.y + dyA, Math.abs(oa)) : p.y + dyA, za, xb, edge ? edge.y(j, Math.sign(ob), p.y + dyB, Math.abs(ob)) : p.y + dyB, zb], i * 6);
     uv.set([uA, i / N * vTiles, uB, i / N * vTiles], i * 4);
     if (i < M && (!keep || keep(j))) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   }
@@ -1285,23 +1286,41 @@ litterize(road.material, 'road'); snowify(road.material, 'road');
 const shoulderMat = new THREE.MeshStandardMaterial({ map: shoulderTex(), roughness: 1 });
 if (GROUND) shoulderMat.onBeforeCompile = sh => {      // on a pass the verge is the meadow beside it, as the photos show it: gravel only at the road's edge
   sh.uniforms.uOrtho = { value: GROUND.ortho };
-  sh.vertexShader = 'varying vec3 vWp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz;');
-  sh.fragmentShader = 'uniform sampler2D uOrtho; varying vec3 vWp;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  sh.vertexShader = 'varying vec3 vWp; varying float vUp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWp = (modelMatrix * vec4(transformed, 1.)).xyz; vUp = normalize(mat3(modelMatrix) * objectNormal).y;');
+  sh.fragmentShader = 'uniform sampler2D uOrtho; varying vec3 vWp; varying float vUp;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
     { vec3 oc = texture2D(uOrtho, vWp.xz / ${TS.toFixed(1)} + 0.5).rgb; float bl = dot(oc, vec3(0.333));
       vec3 turf = max(vec3(0.), mix(vec3(bl), oc, 1.2)) * pow(bl, 0.2) * 0.8;                  // graded as the ground is
       float grain = pow(dot(diffuseColor.rgb, vec3(0.333)) / 0.06, 0.5);
-      diffuseColor.rgb = mix(diffuseColor.rgb * 1.3, turf * clamp(grain, 0.6, 1.4), smoothstep(0.06, 0.2, vMapUv.x)); }`);
+      diffuseColor.rgb = mix(diffuseColor.rgb * 1.3, turf * clamp(grain, 0.6, 1.4), smoothstep(0.06, 0.2, vMapUv.x));
+      // where the road stands well above the ground the bank is too steep for turf: a retaining wall of dry-laid granite, as the passes have
+      vec2 bp = vec2((vWp.x + vWp.z) * 2.2, vWp.y * 3.4); bp.x += floor(bp.y) * 0.5;
+      vec2 bf = fract(bp); float r = fract(sin(dot(floor(bp), vec2(12.9898, 78.233))) * 43758.5453);
+      float joint = smoothstep(0.03, 0.09, min(min(bf.x, 1. - bf.x) * 1.5, min(bf.y, 1. - bf.y)));
+      vec3 stone = vec3(0.16, 0.165, 0.165) * (0.75 + 0.5 * r) * mix(0.35, 1., joint) * clamp(grain, 0.7, 1.3);
+      diffuseColor.rgb = mix(diffuseColor.rgb, stone, smoothstep(0.75, 0.55, vUp)); }`);
 };
 litterize(shoulderMat, 'ground'); snowify(shoulderMat, 'ground');
 // The verge falls 0.72 m across its 3.3 m into the ground beside it; where the ground falls away further (a hairpin's
 // outer edge, a fill, a bridge's approach), its outer edge goes down to the ground, as a bank does, instead of standing out in the air.
+// On the inside of a tight bend the verge stops short of the bend's centre: drawn full width it would fold over itself
+// there into a raised shelf of grass. VW[i * 2 + (side + 1) / 2] is how wide the verge is on each side.
+const VW = new Float32Array(N * 2).fill(3.3);
+for (let i = 0; i < N; i++) {
+  const K = 4, w = k => ONEWAY ? Math.min(N - 1, Math.max(0, k)) : (k % N + N) % N, a = P[w(i - K)], b = P[i], d = P[w(i + K)];
+  const ab = Math.hypot(b.x - a.x, b.z - a.z), bd = Math.hypot(d.x - b.x, d.z - b.z), ad = Math.hypot(d.x - a.x, d.z - a.z);
+  const cr = (b.x - a.x) * (d.z - a.z) - (b.z - a.z) * (d.x - a.x); if (Math.abs(cr) < 1e-6) continue;
+  const rad = ab * bd * ad / (2 * Math.abs(cr)), inner = ((a.x + d.x) / 2 - b.x) * R[i].x + ((a.z + d.z) / 2 - b.z) * R[i].z > 0 ? 1 : -1;
+  VW[i * 2 + (inner + 1) / 2] = Math.max(0.3, Math.min(3.3, rad * 0.8 - RW));
+}
+const vw = (i, sd) => VW[i * 2 + (sd + 1) / 2];
 const VERGE_DROP = new Float32Array(N * 2);
 for (let i = 0; i < N; i++) for (const sd of [-1, 1]) {
-  const x = P[i].x + R[i].x * sd * (RW + 3.3), z = P[i].z + R[i].z * sd * (RW + 3.3);
-  VERGE_DROP[i * 2 + (sd + 1) / 2] = Math.max(0.72, P[i].y - meshH(x, z) + 0.05);
+  const w = vw(i, sd), x = P[i].x + R[i].x * sd * (RW + w), z = P[i].z + R[i].z * sd * (RW + w);
+  VERGE_DROP[i * 2 + (sd + 1) / 2] = Math.max(0.72 * w / 3.3, P[i].y - meshH(x, z) + 0.05) / w;      // metres down per metre out
 }
-const vergeY = (i, sd, d) => P[i].y - VERGE_DROP[i * 2 + (sd + 1) / 2] * Math.max(0, d - RW) / 3.3;     // the verge's height d metres out on side sd
-const vergeEdge = (i, sd, x, z, y) => y < P[i].y - 0.1 ? vergeY(i, sd, RW + 3.3) : y;   // only the outer edge moves (the A edge is the left strip's, the B edge the right's)
+const vergeY = (i, sd, d) => P[i].y - VERGE_DROP[i * 2 + (sd + 1) / 2] * Math.min(vw(i, sd), Math.max(0, d - RW));     // the verge's height d metres out on side sd
+const vergeEdge = { reach: (i, off) => Math.abs(off) <= RW + 0.01 ? off : Math.sign(off) * (RW + vw(i, Math.sign(off))),
+                    y: (i, sd, y, d) => y < P[i].y - 0.1 ? vergeY(i, sd, d) : y };      // only the outer edge moves
 for (const g of [strip(-RW - 3.3, -0.72, -RW, 0.005, 1, 0, LEN / 5, i => !isDup(i), vergeEdge), strip(RW, 0.005, RW + 3.3, -0.72, 0, 1, LEN / 5, i => !isDup(i), vergeEdge)]) {
   const m = new THREE.Mesh(g, shoulderMat); m.receiveShadow = true; scene.add(m);
 }
@@ -1374,7 +1393,10 @@ const scats = SEASON ? [['flowers', uFlowers, 4500, 0, 1.0, [0.6, 1.0], 0.3], ['
   const build = c0 => {
     const mesh = new THREE.InstancedMesh(tuftGeo, grassMat, COUNT);
     for (let k = 0; k < COUNT; k++) {
-      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, d = RW + 0.05 + Math.pow(rnd(), 1.6) * 12.5, j = (rnd() - 0.5) * 1.5;
+      const i = c0 + Math.floor(rnd() * PER), side = rnd() < 0.5 ? -1 : 1, j = (rnd() - 0.5) * 1.5;
+      let d = RW + 0.05 + Math.pow(rnd(), 1.6) * 12.5; if (vw(i, side) < 3.29 && d > RW + vw(i, side)) d = RW + 0.05 + rnd() * vw(i, side);     // not across the inside of a tight bend
+      const wall = VERGE_DROP[i * 2 + (side + 1) / 2] > 0.75;                                   // nor on a bank steep enough to be walled
+      if (wall && d < RW + vw(i, side) + 1.5) d = RW + 0.05 + rnd() * 0.25;
       const x = P[i].x + R[i].x * side * d + T[i].x * j, z = P[i].z + R[i].z * side * d + T[i].z * j;
       let y = meshH(x, z);
       if (d < RW + 3.3) y = Math.max(y, vergeY(i, side, d) + T[i].y * j);
